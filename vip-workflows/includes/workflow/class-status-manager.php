@@ -1167,7 +1167,7 @@ class StatusManager {
 			// before writing a status, so a move that has already lost writes
 			// nothing and fires no core status hooks. This narrows the window to
 			// one wp_update_post(); the compare-and-swap below still decides.
-			$stage_now = $this->read_stage_uncached( $post_id );
+			$stage_now = $this->read_stage_before_first_write( $post_id );
 			if ( $stage_now !== $current_stage ) {
 				// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
 				error_log(
@@ -1186,7 +1186,7 @@ class StatusManager {
 			// winner may have written its status during the checks above, and
 			// a lost swap must put back that status, not the one cached when
 			// this transition started. Used only for that put-back.
-			$status_before_write = $this->read_status_uncached( $post_id );
+			$status_before_write = $this->read_status_before_first_write( $post_id );
 
 			$committed = $this->commit_post_status( $post_id, $to_region );
 			if ( is_wp_error( $committed ) ) {
@@ -1316,7 +1316,9 @@ class StatusManager {
 	 * Read a post's workflow stage from the database, not the meta cache.
 	 *
 	 * Another request may have written the stage since this one primed its
-	 * cache, and the caller needs to see that write.
+	 * cache, and the caller needs to see that write. This refills the cache, so
+	 * it is only for after this request's first write, when the primary
+	 * answers; before it, use read_stage_before_first_write().
 	 *
 	 * @param  int $post_id Post ID.
 	 * @return string The stored stage key, or '' when none is stored.
@@ -1325,6 +1327,45 @@ class StatusManager {
 		wp_cache_delete( $post_id, 'post_meta' );
 
 		return (string) get_post_meta( $post_id, self::STAGE_META_KEY, true );
+	}
+
+	/**
+	 * Read a post's workflow stage from the database before this request has
+	 * written to it, leaving the caches as they are.
+	 *
+	 * Until a request first writes, a replica may answer its reads. One that
+	 * lags would return an older copy of the post, and read_stage_uncached()
+	 * would put that copy into the shared object cache for every later read.
+	 * A direct query returns the value without caching anything. The first
+	 * stored row is the one get_post_meta() returns.
+	 *
+	 * @param  int $post_id Post ID.
+	 * @return string The stored stage key, or '' when none is stored.
+	 */
+	private function read_stage_before_first_write( int $post_id ): string {
+		global $wpdb;
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- read past the object cache and leave it alone; see above.
+		return (string) $wpdb->get_var( $wpdb->prepare( "SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s ORDER BY meta_id ASC LIMIT 1", $post_id, self::STAGE_META_KEY ) );
+	}
+
+	/**
+	 * Read a post's status from the database before this request has written
+	 * to it, leaving the caches as they are.
+	 *
+	 * The counterpart of read_stage_before_first_write(), for the same reason.
+	 * The cached post row matters more: wp_update_post() builds its whole write
+	 * from it, so an older copy would make the status write store the post's
+	 * older title and content.
+	 *
+	 * @param  int $post_id Post ID.
+	 * @return string The stored post status, or '' when the post is gone.
+	 */
+	private function read_status_before_first_write( int $post_id ): string {
+		global $wpdb;
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- read past the object cache and leave it alone; see read_stage_before_first_write().
+		return (string) $wpdb->get_var( $wpdb->prepare( "SELECT post_status FROM {$wpdb->posts} WHERE ID = %d", $post_id ) );
 	}
 
 	/**
@@ -1533,7 +1574,8 @@ class StatusManager {
 	/**
 	 * Read a post's status from the database, not the object cache.
 	 *
-	 * The counterpart of read_stage_uncached(), for the same reason.
+	 * The counterpart of read_stage_uncached(), for the same reason, and like
+	 * it only for after this request's first write.
 	 *
 	 * @param  int $post_id Post ID.
 	 * @return string The stored post status, or '' when the post is gone.

@@ -280,6 +280,7 @@ class StatusManagerTest extends TestCase
             ->andReturn( 'assignment-read' )
             ->byDefault();
         $wpdb->shouldReceive( 'get_results' )->with( 'assignment-read' )->andReturn( array() )->byDefault();
+        $this->answer_pre_write_reads( $wpdb );
         $wpdb->shouldReceive( 'insert' )->andReturn( true )->byDefault();
         $wpdb->insert_id = 1;
         return $wpdb;
