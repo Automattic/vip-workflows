@@ -315,6 +315,7 @@ class NotificationDispatcher implements ModuleInterface {
 				$data,
 				array(
 					'post_title'  => $post->post_title,
+					'author_id'   => (int) $post->post_author,
 					'author_name' => $author ? $author->display_name : __( 'Unknown', 'vip-workflows' ),
 					'edit_url'    => $this->edit_url( $post ),
 					'view_url'    => (string) get_permalink( $post ),
