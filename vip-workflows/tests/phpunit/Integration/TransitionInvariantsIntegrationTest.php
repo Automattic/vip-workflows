@@ -650,6 +650,169 @@ class TransitionInvariantsIntegrationTest extends TestCase
 	}
 
 	/**
+	 * The editor saves the post and then publishes it, and a replica that
+	 * hasn't applied the save yet answers the move's reads until its first
+	 * write. The move publishes the saved title and content, not the replica's.
+	 */
+	public function test_a_crossing_publishes_the_saved_content_when_a_replica_lags(): void
+	{
+		$post_id = $this->make_post(
+			'draft',
+			'draft',
+			array(
+				'post_title'   => 'Title before the save',
+				'post_content' => 'Content before the save',
+			)
+		);
+
+		$this->save_behind_a_lagging_replica(
+			$post_id,
+			static function () use ( $post_id ): void {
+				wp_update_post(
+					array(
+						'ID'           => $post_id,
+						'post_title'   => 'Saved title',
+						'post_content' => 'Saved content',
+					)
+				);
+			}
+		);
+
+		$result = $this->read_from_replica_until_first_post_write(
+			$post_id,
+			static fn() => ( new StatusManager() )->transition( $post_id, 'live' )
+		);
+
+		$this->assertTrue( $result );
+		$this->assertSame( array( 'live', 'publish' ), $this->stored_state( $post_id ) );
+		$this->assertSame( 'Saved title', get_post( $post_id )->post_title );
+		$this->assertSame( 'Saved content', get_post( $post_id )->post_content );
+	}
+
+	/**
+	 * As above for the post's meta: code that runs inside the move's status
+	 * write reads the saved meta, not the replica's.
+	 */
+	public function test_a_crossing_leaves_the_saved_meta_cached_when_a_replica_lags(): void
+	{
+		$post_id = $this->make_post( 'draft', 'draft' );
+		update_post_meta( $post_id, 'subtitle', 'Subtitle before the save' );
+
+		$this->save_behind_a_lagging_replica(
+			$post_id,
+			static function () use ( $post_id ): void {
+				update_post_meta( $post_id, 'subtitle', 'Saved subtitle' );
+			}
+		);
+
+		$seen = array();
+		$spy  = static function ( $saved_id ) use ( &$seen, $post_id ): void {
+			if ( (int) $saved_id === $post_id ) {
+				$seen[] = get_post_meta( $post_id, 'subtitle', true );
+			}
+		};
+		add_action( 'pre_post_update', $spy );
+
+		try {
+			$result = $this->read_from_replica_until_first_post_write(
+				$post_id,
+				static fn() => ( new StatusManager() )->transition( $post_id, 'live' )
+			);
+		} finally {
+			remove_action( 'pre_post_update', $spy );
+		}
+
+		$this->assertTrue( $result );
+		$this->assertSame( array( 'Saved subtitle' ), $seen );
+	}
+
+	/**
+	 * Copy a post's row and meta to the replica tables, then save it.
+	 *
+	 * The replica keeps the copy, as a replica that hasn't applied the save
+	 * yet would. This request's caches are left holding the saved post, as
+	 * the saving request leaves them once it reads the post back.
+	 *
+	 * @param int      $post_id Post ID.
+	 * @param callable $save    The save.
+	 */
+	private function save_behind_a_lagging_replica( int $post_id, callable $save ): void
+	{
+		global $wpdb;
+
+		$replica_posts    = $wpdb->prefix . 'replica_posts';
+		$replica_postmeta = $wpdb->prefix . 'replica_postmeta';
+
+		// The test suite makes these temporary tables, gone with the connection.
+		// phpcs:disable WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		$wpdb->query( "DROP TABLE IF EXISTS {$replica_posts}" );
+		$wpdb->query( "DROP TABLE IF EXISTS {$replica_postmeta}" );
+		$wpdb->query( "CREATE TABLE {$replica_posts} LIKE {$wpdb->posts}" );
+		$wpdb->query( "CREATE TABLE {$replica_postmeta} LIKE {$wpdb->postmeta}" );
+		$wpdb->query( $wpdb->prepare( "INSERT INTO {$replica_posts} SELECT * FROM {$wpdb->posts} WHERE ID = %d", $post_id ) );
+		$wpdb->query( $wpdb->prepare( "INSERT INTO {$replica_postmeta} SELECT * FROM {$wpdb->postmeta} WHERE post_id = %d", $post_id ) );
+		// phpcs:enable
+
+		$save();
+
+		get_post( $post_id );
+		get_post_meta( $post_id );
+	}
+
+	/**
+	 * Run a callback with this request's reads of a post's row and meta
+	 * answered by the replica tables, until its first write to the posts table.
+	 *
+	 * On VIP a request reads from a replica until it first writes, and a
+	 * replica that lags answers with the post as it was before a recent save.
+	 *
+	 * @param  int      $post_id Post ID.
+	 * @param  callable $run     The callback.
+	 * @return mixed What the callback returned.
+	 */
+	private function read_from_replica_until_first_post_write( int $post_id, callable $run )
+	{
+		global $wpdb;
+
+		$posts      = preg_quote( $wpdb->posts, '/' );
+		$postmeta   = preg_quote( $wpdb->postmeta, '/' );
+		$post_read  = '/\bFROM\s+`?' . $posts . '`?(\s+WHERE\s+ID\s*=\s*\'?' . $post_id . '\b)/i';
+		$meta_read  = '/\bFROM\s+`?' . $postmeta . '`?(\s+WHERE\s+post_id\s*(?:=\s*\'?|IN\s*\(\s*\'?)' . $post_id . '\b)/i';
+		$post_write = '/^\s*(?:UPDATE|INSERT\s+INTO|DELETE\s+FROM|REPLACE\s+INTO)\s+`?' . $posts . '`?\s/i';
+
+		$replica_posts    = $wpdb->prefix . 'replica_posts';
+		$replica_postmeta = $wpdb->prefix . 'replica_postmeta';
+		$lagging          = true;
+
+		$replica = static function ( $query ) use ( &$lagging, $post_read, $meta_read, $post_write, $replica_posts, $replica_postmeta ) {
+			if ( ! $lagging ) {
+				return $query;
+			}
+			if ( preg_match( $post_write, $query ) ) {
+				$lagging = false;
+				return $query;
+			}
+			if ( ! preg_match( '/^\s*SELECT\b/i', $query ) ) {
+				return $query;
+			}
+
+			$query = preg_replace( $post_read, 'FROM ' . $replica_posts . '$1', $query );
+			return preg_replace( $meta_read, 'FROM ' . $replica_postmeta . '$1', $query );
+		};
+		add_filter( 'query', $replica );
+
+		try {
+			return $run();
+		} finally {
+			remove_filter( 'query', $replica );
+			// phpcs:disable WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+			$wpdb->query( "DROP TABLE IF EXISTS {$replica_posts}" );
+			$wpdb->query( "DROP TABLE IF EXISTS {$replica_postmeta}" );
+			// phpcs:enable
+		}
+	}
+
+	/**
 	 * A post in a sequence whose crossing and same-region edges out of `draft`
 	 * both run the race tool, with an editor (who doesn't skip tool checks) as
 	 * the current user.
