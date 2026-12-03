@@ -602,6 +602,190 @@ describe( 'stage mutations', () => {
 	} );
 } );
 
+describe( 'stage mutations and agent routes', () => {
+	// An AI stage between Draft and its two ways out: pass goes to Review,
+	// fail and error go back to Draft.
+	const withAgentStage = () => [
+		{
+			key: 'draft',
+			label: 'Draft',
+			status: 'draft',
+			region_entry: true,
+			transitions: [ { to: 'desk', label: 'Send to desk' } ],
+		},
+		{
+			key: 'desk',
+			label: 'AI Desk',
+			status: 'draft',
+			agent: {
+				ability_id: 'test/desk-agent',
+				settings: { style: 'Short.' },
+				routing: { pass: 'review', fail: 'draft', error: 'draft' },
+			},
+			transitions: [
+				{ to: 'review', label: 'Advance' },
+				{ to: 'draft', label: 'Send back' },
+			],
+		},
+		{
+			key: 'review',
+			label: 'Review',
+			status: 'draft',
+			is_terminal: true,
+			transitions: [],
+		},
+	];
+
+	const desk = ( list ) => list.find( ( s ) => s.key === 'desk' );
+
+	it( 'removeStage clears the agent routes that led to the removed stage', () => {
+		const next = removeStage( withAgentStage(), 'review' );
+
+		// The route goes with the transition it travelled on. The other
+		// routes, and the rest of the agent, stay as they were.
+		expect( desk( next ).agent ).toEqual( {
+			ability_id: 'test/desk-agent',
+			settings: { style: 'Short.' },
+			routing: { fail: 'draft', error: 'draft' },
+		} );
+		expect( desk( next ).transitions ).toEqual( [
+			{ to: 'draft', label: 'Send back' },
+		] );
+	} );
+
+	it( 'removeStage clears every route to the removed stage, not only the first', () => {
+		const next = removeStage( withAgentStage(), 'draft' );
+
+		expect( desk( next ).agent.routing ).toEqual( { pass: 'review' } );
+	} );
+
+	it( 'removeStage leaves a stage with no agent, and an agent with no routes, alone', () => {
+		const input = withAgentStage();
+		delete input[ 1 ].agent.routing;
+		const next = removeStage( input, 'review' );
+
+		expect( next[ 0 ] ).not.toHaveProperty( 'agent' );
+		expect( desk( next ).agent ).toEqual( {
+			ability_id: 'test/desk-agent',
+			settings: { style: 'Short.' },
+		} );
+	} );
+
+	it( 'removeStage does not change the routing object it was given', () => {
+		const input = withAgentStage();
+		removeStage( input, 'review' );
+
+		expect( input[ 1 ].agent.routing ).toEqual( {
+			pass: 'review',
+			fail: 'draft',
+			error: 'draft',
+		} );
+	} );
+
+	it( 'a sequence saves cleanly after a routed stage is removed', () => {
+		const result = validateSequence( {
+			name: 'AI flow',
+			stages: removeStage( withAgentStage(), 'draft' ),
+		} );
+
+		// Nothing about a route is left to report, as an error or as a hint.
+		expect(
+			messages( result.errors ).filter( ( m ) => m.includes( 'route' ) )
+		).toEqual( [] );
+		expect(
+			( result.warnings.desk || [] ).filter( ( m ) =>
+				m.includes( 'route' )
+			)
+		).toEqual( [] );
+		expect( result.blockers.desk ).toBeUndefined();
+	} );
+
+	it( 'updateStage re-points agent routes when a stage’s key changes', () => {
+		const next = updateStage( withAgentStage(), 'review', { key: 'qa' } );
+
+		expect( desk( next ).agent.routing ).toEqual( {
+			pass: 'qa',
+			fail: 'draft',
+			error: 'draft',
+		} );
+		expect( desk( next ).transitions[ 0 ].to ).toBe( 'qa' );
+	} );
+} );
+
+describe( 'validateSequence and agent routes with nowhere to land', () => {
+	const flow = ( routing, transitions ) => [
+		{
+			key: 'draft',
+			label: 'Draft',
+			status: 'draft',
+			region_entry: true,
+			transitions: [ { to: 'desk', label: 'Send to desk' } ],
+		},
+		{
+			key: 'desk',
+			label: 'AI Desk',
+			status: 'draft',
+			agent: { ability_id: 'test/desk-agent', routing },
+			transitions,
+		},
+		{
+			key: 'review',
+			label: 'Review',
+			status: 'draft',
+			is_terminal: true,
+			transitions: [],
+		},
+	];
+
+	it( 'blocks Save on a route to a stage that does not exist, and names the stage to open', () => {
+		const result = validateSequence( {
+			name: 'AI flow',
+			stages: flow( { pass: 'gone' }, [
+				{ to: 'review', label: 'Advance' },
+			] ),
+		} );
+
+		const message =
+			'The agent’s “On pass” route points to a stage that doesn’t exist (gone). Set it to Not routed.';
+
+		expect( result.valid ).toBe( false );
+		expect( result.errors ).toContainEqual( {
+			message,
+			target: { type: 'node', key: 'desk' },
+		} );
+		expect( result.blockers.desk ).toEqual( [ message ] );
+		expect( result.warnings.desk ).toContain( message );
+	} );
+
+	it( 'blocks Save on a route with no transition to travel on', () => {
+		const result = validateSequence( {
+			name: 'AI flow',
+			stages: flow( { pass: 'review' }, [] ),
+		} );
+
+		const message =
+			'The agent’s “On pass” route has no transition to travel on (Review). Set it to Not routed, then route it again.';
+
+		expect( result.valid ).toBe( false );
+		expect( result.errors ).toContainEqual( {
+			message,
+			target: { type: 'node', key: 'desk' },
+		} );
+		expect( result.blockers.desk ).toEqual( [ message ] );
+	} );
+
+	it( 'does not block Save on a route that has its transition', () => {
+		const result = validateSequence( {
+			name: 'AI flow',
+			stages: flow( { pass: 'review' }, [
+				{ to: 'review', label: 'Advance' },
+			] ),
+		} );
+
+		expect( result.blockers.desk ).toBeUndefined();
+	} );
+} );
+
 describe( 'transition mutations', () => {
 	it( 'addTransition adds a new edge', () => {
 		const next = addTransition( stages(), 'draft', 'done' );

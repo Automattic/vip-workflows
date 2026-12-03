@@ -705,7 +705,41 @@ export function addStage( stages, options = {} ) {
 }
 
 /**
- * Remove a stage and any transitions targeting it.
+ * An AI stage's `agent` with its routes to one stage changed, or the same
+ * object back when none of its routes lead there.
+ *
+ * A route names its destination by stage key, apart from the transition it
+ * travels on, so whatever removes or re-keys a stage has to carry the routes
+ * along as well as the transitions. A route left behind points at nothing,
+ * and the server refuses the whole save for it.
+ *
+ * @param {?Object} agent The stage's `agent`, if it has one.
+ * @param {string}  from  The stage key the routes lead to now.
+ * @param {?string} to    The key to lead to instead, or null to drop them.
+ * @return {?Object} The agent to store.
+ */
+function retargetAgentRoutes( agent, from, to ) {
+	const routing = agent?.routing;
+	if ( ! routing || ! Object.values( routing ).includes( from ) ) {
+		return agent;
+	}
+
+	return {
+		...agent,
+		routing: Object.fromEntries(
+			Object.entries( routing )
+				.filter( ( [ , target ] ) => null !== to || target !== from )
+				.map( ( [ outcome, target ] ) => [
+					outcome,
+					target === from ? to : target,
+				] )
+		),
+	};
+}
+
+/**
+ * Remove a stage, any transitions targeting it, and any agent routes that
+ * travelled on them.
  *
  * @param {Array}  stages Existing stages.
  * @param {string} key    Stage key to remove.
@@ -714,17 +748,22 @@ export function addStage( stages, options = {} ) {
 export function removeStage( stages, key ) {
 	return stages
 		.filter( ( s ) => s.key !== key )
-		.map( ( s ) => ( {
-			...s,
-			transitions: ( s.transitions || [] ).filter(
-				( t ) => t.to !== key
-			),
-		} ) );
+		.map( ( s ) => {
+			const next = {
+				...s,
+				transitions: ( s.transitions || [] ).filter(
+					( t ) => t.to !== key
+				),
+			};
+			const agent = retargetAgentRoutes( s.agent, key, null );
+
+			return agent === s.agent ? next : { ...next, agent };
+		} );
 }
 
 /**
- * Merge changes into a stage. When the key changes, every transition pointing at
- * the old key is rewired so edges stay connected.
+ * Merge changes into a stage. When the key changes, every transition and agent
+ * route pointing at the old key is rewired so edges stay connected.
  *
  * @param {Array}  stages  Existing stages.
  * @param {string} key     Stage key to update.
@@ -751,6 +790,12 @@ export function updateStage( stages, key, changes ) {
 					t.to === key ? { ...t, to: newKey } : t
 				),
 			};
+		}
+		if ( newKey !== key ) {
+			const agent = retargetAgentRoutes( next.agent, key, newKey );
+			if ( agent !== next.agent ) {
+				next = { ...next, agent };
+			}
 		}
 		return next;
 	} );
@@ -2641,6 +2686,13 @@ export function validateSequence( {
 		// stage. Every outcome is optional, error included: an errored run with
 		// no error route deliberately fails in place, where the editor offers
 		// the way back — that is a designed state, not a warning.
+		//
+		// A route that does name a destination has to be able to reach it. The
+		// server refuses the save for one that cannot (a stage that is gone, or
+		// no transition of this stage's own to travel on), so both block Save
+		// here and mark the stage whose panel fixes them. Removing or re-keying
+		// a stage carries its routes along (`removeStage`, `updateStage`), so
+		// these are reached by stored or imported data, not by the canvas.
 		if ( ! isPhase && isAgentStage( stage ) ) {
 			const routing = stage.agent.routing || {};
 			for ( const outcome of AGENT_OUTCOMES ) {
@@ -2649,25 +2701,24 @@ export function validateSequence( {
 					continue;
 				}
 				if ( ! keys.has( target ) ) {
-					addWarning(
-						stage.key,
+					addBlocker(
 						sprintf(
 							/* translators: 1: agent outcome label, 2: missing target stage key */
 							__(
-								'The agent’s “%1$s” route points to a stage that doesn’t exist (%2$s).',
+								'The agent’s “%1$s” route points to a stage that doesn’t exist (%2$s). Set it to Not routed.',
 								'vip-workflows'
 							),
 							agentOutcomeLabel( outcome ),
 							target
-						)
+						),
+						nodeTarget( stage.key )
 					);
 				} else if (
 					! ( stage.transitions || [] ).some(
 						( t ) => t.to === target
 					)
 				) {
-					addWarning(
-						stage.key,
+					addBlocker(
 						sprintf(
 							/* translators: 1: agent outcome label, 2: target stage name */
 							__(
@@ -2678,7 +2729,8 @@ export function validateSequence( {
 							// The Route menu lists stages by name, so the
 							// message names the one to pick the same way.
 							stageLabel( stages, target )
-						)
+						),
+						nodeTarget( stage.key )
 					);
 				}
 			}
