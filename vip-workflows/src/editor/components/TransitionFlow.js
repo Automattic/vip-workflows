@@ -350,9 +350,14 @@ export function TransitionFlow() {
 		if (
 			[ 'failed', 'warnings_pending' ].includes( agentJobState?.status )
 		) {
-			// A held route is a finished run: the agent wrote before it was
-			// stopped, and Continue must not save the editor's copy over it.
-			if ( 'warnings_pending' === agentJobState.status ) {
+			// A held route is a finished run, whether soft warnings held it or
+			// the publish boundary did: the agent wrote before it was stopped,
+			// and the move that follows must not save the editor's copy over
+			// it.
+			if (
+				'warnings_pending' === agentJobState.status ||
+				agentJobState.held
+			) {
 				agentOutranEditorRef.current = true;
 			}
 			return;

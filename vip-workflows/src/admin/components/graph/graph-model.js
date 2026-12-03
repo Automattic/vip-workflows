@@ -2685,8 +2685,8 @@ export function validateSequence( {
 
 			// A route into a publishing stage is a warning, not a blocker: the
 			// server stores it, and turning the setting on revives it. But a run
-			// that takes it stops in place with no forward exit, so say so here
-			// rather than on the first post that gets stuck.
+			// that takes it stops in place and waits for a person to make the
+			// move, so say so here rather than on the first post that waits.
 			for ( const outcome of held ) {
 				addWarning(
 					stage.key,

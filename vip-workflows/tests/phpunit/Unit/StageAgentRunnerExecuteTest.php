@@ -1129,11 +1129,19 @@ class StageAgentRunnerExecuteTest extends TestCase
 
         ( new StageAgentRunner( $executor ) )->run_stage_agent( 42, 'ai_desk' );
 
-        // The held run's forward transitions stay withheld, so the message must
-        // name the publish boundary, not send the editor to a manual transition.
+        // The message names the publish boundary. The marker keeps what the
+        // agent decided, for the person who makes the move: where the post was
+        // going, on which outcome, and with what comment.
         $this->assertSame( 'failed', $job['status'] );
         $this->assertSame( 'The agent run completed, but attempted to publish this post. AI stages are not permitted to publish.', $job['error'] );
-        $this->assertStringNotContainsString( 'transition it yourself', $job['error'] );
+        $this->assertSame(
+            array(
+                'to_status' => 'live',
+                'outcome'   => 'pass',
+                'comment'   => '',
+            ),
+            $job['held']
+        );
     }
 
     /**
@@ -1201,6 +1209,17 @@ class StageAgentRunnerExecuteTest extends TestCase
         $this->assertSame( 'failed', $job['status'] );
         $this->assertSame( 'The agent run failed, and its error route would publish this post. AI stages are not permitted to publish. Error: provider timed out', $job['error'] );
         $this->assertStringNotContainsString( 'completed', $job['error'] );
+
+        // The error is the comment the exit would have carried, so the person
+        // who makes the move can keep it.
+        $this->assertSame(
+            array(
+                'to_status' => 'live',
+                'outcome'   => 'error',
+                'comment'   => 'provider timed out',
+            ),
+            $job['held']
+        );
     }
 
     /**
@@ -1265,7 +1284,8 @@ class StageAgentRunnerExecuteTest extends TestCase
     }
 
     /**
-     * A `fail` verdict is a completed run, so it keeps the completed wording.
+     * A `fail` verdict is a completed run, so it keeps the completed wording,
+     * and its summary is kept for the person who makes the move.
      */
     public function test_held_fail_verdict_keeps_the_completed_message(): void
     {
@@ -1292,6 +1312,14 @@ class StageAgentRunnerExecuteTest extends TestCase
         ( new StageAgentRunner( $executor ) )->run_stage_agent( 42, 'ai_desk' );
 
         $this->assertSame( 'The agent run completed, but attempted to publish this post. AI stages are not permitted to publish.', $job['error'] );
+        $this->assertSame(
+            array(
+                'to_status' => 'live',
+                'outcome'   => 'fail',
+                'comment'   => 'needs work',
+            ),
+            $job['held']
+        );
     }
 
     /**
@@ -1684,6 +1712,8 @@ class StageAgentRunnerExecuteTest extends TestCase
     public function test_a_target_with_no_readable_region_is_held(): void
     {
         $this->stub_meta();
+        $job = array();
+        $this->capture_job_meta( $job );
 
         $sequence = Mockery::mock( Sequence::class );
         $sequence->shouldReceive( 'get_status' )->andReturn(
@@ -1711,6 +1741,11 @@ class StageAgentRunnerExecuteTest extends TestCase
             ->andReturn( self::make_result( true, array( 'status' => 'pass', 'summary' => 'ok' ) ) );
 
         ( new StageAgentRunner( $executor ) )->run_stage_agent( 42, 'ai_desk' );
+
+        // Nothing a person could complete: the fix is in the sequence, so the
+        // marker names no held route and the stage's exits stay the agent's.
+        $this->assertSame( 'failed', $job['status'] );
+        $this->assertArrayNotHasKey( 'held', $job );
     }
 
     /**
