@@ -442,6 +442,41 @@ class TransitionInvariantsIntegrationTest extends TestCase
 	}
 
 	/**
+	 * A status read that finds no row, as a replica that hasn't got a new post
+	 * yet would, writes nothing: a lost swap would have no status to put back,
+	 * and putting back an empty one would store `draft`. The stage write is
+	 * refused too, so the test fails if the move writes its status.
+	 */
+	public function test_a_crossing_whose_status_read_finds_no_row_writes_nothing(): void
+	{
+		global $wpdb;
+
+		$post_id = $this->make_post( 'review', 'pending' );
+
+		$pattern = '/^SELECT post_status FROM \S+ WHERE ID = ' . $post_id . '$/';
+		$no_row  = static fn( $query ) => preg_match( $pattern, $query ) ? "SELECT post_status FROM {$wpdb->posts} WHERE ID = 0" : $query;
+		$refuse  = static function ( $check, $object_id, $meta_key, $meta_value ) use ( $post_id ) {
+			if ( (int) $object_id === $post_id && StatusManager::STAGE_META_KEY === $meta_key && 'live' === $meta_value ) {
+				return false;
+			}
+			return $check;
+		};
+		add_filter( 'query', $no_row );
+		add_filter( 'update_post_metadata', $refuse, 10, 4 );
+
+		try {
+			$result = ( new StatusManager() )->transition( $post_id, 'live' );
+		} finally {
+			remove_filter( 'query', $no_row );
+			remove_filter( 'update_post_metadata', $refuse, 10 );
+		}
+
+		$this->assertSame( array( 'review', 'pending' ), $this->stored_state( $post_id ) );
+		$this->assertInstanceOf( 'WP_Error', $result );
+		$this->assertSame( 'transition_read_failed', $result->get_error_code() );
+	}
+
+	/**
 	 * Run a callback with the first query matching a pattern failing, as a
 	 * query to a database that has gone away does.
 	 *

@@ -1194,10 +1194,11 @@ class StatusManager {
 			// What this write replaces, read past this request's caches: a
 			// winner may have written its status during the checks above, and
 			// a lost swap must put back that status, not the one cached when
-			// this transition started. Used only for that put-back, so a
-			// failed read writes nothing: the put-back would be impossible.
+			// this transition started. Used only for that put-back, so a read
+			// that yields no status writes nothing: the put-back would be
+			// impossible, and an empty status would be stored as `draft`.
 			$status_before_write = $this->read_status_before_first_write( $post_id );
-			if ( null === $status_before_write ) {
+			if ( null === $status_before_write || '' === $status_before_write ) {
 				return new \WP_Error(
 					'transition_read_failed',
 					__( 'The post status could not be read. The post was not moved.', 'vip-workflows' ),
@@ -1383,16 +1384,16 @@ class StatusManager {
 	 * older title and content.
 	 *
 	 * @param  int $post_id Post ID.
-	 * @return string|null The stored post status, '' when the post is gone, or null when the query failed (logged).
+	 * @return string|null The stored post status, or null when none was read: the query failed, or found no row, as a lagging replica can for a new post (logged).
 	 */
 	private function read_status_before_first_write( int $post_id ): ?string {
 		global $wpdb;
 
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- read past the object cache and leave it alone; see read_stage_before_first_write().
 		$status = $wpdb->get_var( $wpdb->prepare( "SELECT post_status FROM {$wpdb->posts} WHERE ID = %d", $post_id ) );
-		if ( '' !== $wpdb->last_error ) {
+		if ( null === $status || '' !== $wpdb->last_error ) {
 			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
-			error_log( sprintf( '[VIP Workflows] Post %d: could not read the post status before a status write: %s', $post_id, $wpdb->last_error ) );
+			error_log( sprintf( '[VIP Workflows] Post %d: could not read the post status before a status write: %s', $post_id, '' !== $wpdb->last_error ? $wpdb->last_error : 'no post row' ) );
 			return null;
 		}
 
@@ -1502,7 +1503,7 @@ class StatusManager {
 	 * @param  Sequence                                        $sequence       The post's sequence.
 	 * @param  string                                          $expected_stage Stage this transition validated against.
 	 * @param  string                                          $to_status      Stage it was trying to reach.
-	 * @param  array{previous: string, committed: string}|null $status_write   The status write that already landed, or null when there was none: `previous` is the post's status read just before it, `committed` is what it committed.
+	 * @param  array{previous: string, committed: string}|null $status_write   The status write that already landed, or null when there was none: `previous` is the post's status read just before it (never empty), `committed` is what it committed.
 	 * @return \WP_Error
 	 */
 	private function abort_lost_transition( int $post_id, Sequence $sequence, string $expected_stage, string $to_status, ?array $status_write ): \WP_Error {
