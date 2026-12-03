@@ -404,6 +404,91 @@ class TransitionInvariantsIntegrationTest extends TestCase
 	}
 
 	/**
+	 * A crossing whose stage re-check fails as a query writes nothing, and
+	 * says the read failed rather than reporting a race.
+	 */
+	public function test_a_crossing_whose_stage_read_fails_writes_nothing(): void
+	{
+		$post_id = $this->make_post( 'draft', 'draft' );
+
+		$result = $this->with_failing_read(
+			'/^SELECT meta_value FROM \S+ WHERE post_id = ' . $post_id . ' AND meta_key = \'' . StatusManager::STAGE_META_KEY . '\' ORDER BY/',
+			static fn() => ( new StatusManager() )->transition( $post_id, 'live' )
+		);
+
+		$this->assertInstanceOf( 'WP_Error', $result );
+		$this->assertSame( 'transition_read_failed', $result->get_error_code() );
+		$this->assertSame( 500, $result->get_error_data()['status'] );
+		$this->assertSame( array( 'draft', 'draft' ), $this->stored_state( $post_id ) );
+	}
+
+	/**
+	 * When the status read before a crossing's write fails, a failed stage
+	 * write has no status to put back. The committed status stays, rather than
+	 * an empty status, which core would store as `draft`.
+	 */
+	public function test_a_failed_stage_write_after_a_failed_status_read_leaves_the_committed_status(): void
+	{
+		$post_id = $this->make_post( 'review', 'pending' );
+
+		$refuse = static function ( $check, $object_id, $meta_key, $meta_value ) use ( $post_id ) {
+			if ( (int) $object_id === $post_id && StatusManager::STAGE_META_KEY === $meta_key && 'live' === $meta_value ) {
+				return false;
+			}
+			return $check;
+		};
+		add_filter( 'update_post_metadata', $refuse, 10, 4 );
+
+		try {
+			$result = $this->with_failing_read(
+				'/^SELECT post_status FROM \S+ WHERE ID = ' . $post_id . '$/',
+				static fn() => ( new StatusManager() )->transition( $post_id, 'live' )
+			);
+		} finally {
+			remove_filter( 'update_post_metadata', $refuse, 10 );
+		}
+
+		$this->assertInstanceOf( 'WP_Error', $result );
+		$this->assertSame( 'transition_write_failed', $result->get_error_code() );
+		$this->assertSame( array( 'review', 'publish' ), $this->stored_state( $post_id ) );
+	}
+
+	/**
+	 * Run a callback with the first query matching a pattern failing, as a
+	 * query to a database that has gone away does.
+	 *
+	 * @param  string   $pattern Pattern for the query to fail.
+	 * @param  callable $run     The callback.
+	 * @return mixed What the callback returned.
+	 */
+	private function with_failing_read( string $pattern, callable $run )
+	{
+		global $wpdb;
+
+		$failed = false;
+		$fail   = static function ( $query ) use ( &$failed, $pattern, $wpdb ) {
+			if ( $failed || ! preg_match( $pattern, $query ) ) {
+				return $query;
+			}
+			$failed = true;
+			return "SELECT 1 FROM {$wpdb->prefix}no_such_table";
+		};
+		add_filter( 'query', $fail );
+
+		$suppressed = $wpdb->suppress_errors( true );
+		try {
+			$result = $run();
+		} finally {
+			remove_filter( 'query', $fail );
+			$wpdb->suppress_errors( $suppressed );
+		}
+
+		$this->assertTrue( $failed, 'The read the test fails was made.' );
+
+		return $result;
+	}
+
+	/**
 	 * A same-region loser writes no status. Its error still reports the stage
 	 * the other request stored, not the one in this request's cache.
 	 */

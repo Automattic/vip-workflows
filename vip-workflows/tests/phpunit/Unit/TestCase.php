@@ -287,8 +287,9 @@ abstract class TestCase extends YoastTestCase
      */
     protected function answer_pre_write_reads( $wpdb ): void
     {
-        $wpdb->posts    = 'wp_posts';
-        $wpdb->postmeta = 'wp_postmeta';
+        $wpdb->posts      = 'wp_posts';
+        $wpdb->postmeta   = 'wp_postmeta';
+        $wpdb->last_error = '';
         $wpdb->shouldReceive( 'prepare' )
             ->with( 'SELECT meta_value FROM wp_postmeta WHERE post_id = %d AND meta_key = %s ORDER BY meta_id ASC LIMIT 1', \Mockery::type( 'int' ), '_vip_workflows_current_stage_key' )
             ->andReturnUsing( fn( $query, $post_id ) => 'stage-read:' . $post_id )
