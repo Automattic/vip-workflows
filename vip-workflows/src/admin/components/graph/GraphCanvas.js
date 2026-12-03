@@ -90,6 +90,7 @@ import { Icon, VisuallyHidden } from '@wordpress/ui';
 import { rotateLeft, plus, trash } from '@wordpress/icons';
 import { __, _n, sprintf } from '@wordpress/i18n';
 import { recordTracksEvent } from '../../../common/tracks';
+import { useConfirm } from '../../../common/use-confirm';
 import StageNode from './StageNode';
 import TerminalNode from './TerminalNode';
 import RegionNode from './RegionNode';
@@ -1631,6 +1632,13 @@ function Flow( {
 	const [ menu, setMenu ] = useState( null );
 	const closeMenu = useCallback( () => setMenu( null ), [] );
 
+	// Two of the stage menu's items change routing in one click, on a menu
+	// where a slip is easy, in an editor with no undo: making a stage final
+	// takes its posts out of the active workflow, and deleting one removes it.
+	// Each asks first. Only from this menu — the inspector's own Delete button
+	// and the keyboard are deliberate gestures on a selected stage.
+	const [ confirm, confirmDialog ] = useConfirm();
+
 	const openMenuAt = useCallback(
 		( event, target ) => {
 			event.preventDefault();
@@ -1777,7 +1785,26 @@ function Flow( {
 									'Make this a final stage',
 									'vip-workflows'
 								),
-								onSelect: () => {
+								onSelect: async () => {
+									const confirmed = await confirm(
+										__(
+											'Posts here leave the active workflow and won’t appear on the Kanban board or in My Queue.',
+											'vip-workflows'
+										),
+										{
+											title: __(
+												'Make final stage?',
+												'vip-workflows'
+											),
+											confirmLabel: __(
+												'Make final',
+												'vip-workflows'
+											),
+										}
+									);
+									if ( ! confirmed ) {
+										return;
+									}
 									onConnectTransition(
 										stage.key,
 										END_ID,
@@ -1810,7 +1837,19 @@ function Flow( {
 				// The same floors the inspector's delete keeps: a sequence needs
 				// somewhere for content to be, and posts need their stage.
 				disabled: stages.length <= 1 || postCount > 0,
-				onSelect: () => onDeleteNode( stage.key ),
+				onSelect: async () => {
+					const confirmed = await confirm(
+						__( 'This can’t be undone.', 'vip-workflows' ),
+						{
+							title: __( 'Delete this stage?', 'vip-workflows' ),
+							confirmLabel: __( 'Delete', 'vip-workflows' ),
+							isDestructive: true,
+						}
+					);
+					if ( confirmed ) {
+						onDeleteNode( stage.key );
+					}
+				},
 			} );
 
 			return { label, items };
@@ -1904,6 +1943,7 @@ function Flow( {
 		onDeleteNode,
 		onSelectNode,
 		stagePostCount,
+		confirm,
 	] );
 
 	return (
@@ -2074,6 +2114,7 @@ function Flow( {
 					onClose={ closeMenu }
 				/>
 			) }
+			{ confirmDialog }
 		</div>
 	);
 }

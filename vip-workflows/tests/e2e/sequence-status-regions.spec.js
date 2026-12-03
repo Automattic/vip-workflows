@@ -653,6 +653,77 @@ test.describe( 'VIP Workflows — sequence status regions', () => {
 		await page
 			.getByRole( 'menuitem', { name: 'Make this a final stage' } )
 			.click();
+		// The menu asks first: a final stage takes its posts out of the
+		// active workflow.
+		await page
+			.getByRole( 'dialog', { name: 'Make final stage?' } )
+			.getByRole( 'button', { name: 'Make final' } )
+			.click();
 		await expect( end ).not.toHaveClass( /\bis-error\b/ );
+	} );
+
+	test( 'the stage menu asks before making a stage final or deleting it', async ( {
+		admin,
+		page,
+		requestUtils,
+	} ) => {
+		const bp = await createTwoStageSequence( requestUtils );
+		sequenceId = bp.id;
+
+		await openEditor( admin, page, bp.name );
+		await fitView( page );
+
+		const draft = nodeNamed( page, 'Draft' );
+		const finalDialog = page.getByRole( 'dialog', {
+			name: 'Make final stage?',
+		} );
+
+		// Make final: the dialog says what it does, and Cancel changes nothing.
+		await draft.click( { button: 'right' } );
+		await page
+			.getByRole( 'menuitem', { name: 'Make this a final stage' } )
+			.click();
+		await expect( finalDialog ).toContainText(
+			'Posts here leave the active workflow and won’t appear on the Kanban board or in My Queue.'
+		);
+		await finalDialog.getByRole( 'button', { name: 'Cancel' } ).click();
+		await expect( finalDialog ).toHaveCount( 0 );
+		await draft.click( { button: 'right' } );
+		await expect(
+			page.getByRole( 'menuitem', { name: 'Make this a final stage' } )
+		).toBeVisible();
+
+		// Confirmed, it applies: the menu now offers the way back, which takes
+		// one click and asks nothing.
+		await page
+			.getByRole( 'menuitem', { name: 'Make this a final stage' } )
+			.click();
+		await finalDialog.getByRole( 'button', { name: 'Make final' } ).click();
+		await draft.click( { button: 'right' } );
+		await page
+			.getByRole( 'menuitem', { name: 'Not a final stage' } )
+			.click();
+		await expect( page.getByRole( 'dialog' ) ).toHaveCount( 0 );
+		await draft.click( { button: 'right' } );
+		await expect(
+			page.getByRole( 'menuitem', { name: 'Make this a final stage' } )
+		).toBeVisible();
+		await page.keyboard.press( 'Escape' );
+
+		// Delete: Cancel keeps the stage, and confirming removes it.
+		const review = nodeNamed( page, 'Review' );
+		const deleteDialog = page.getByRole( 'dialog', {
+			name: 'Delete this stage?',
+		} );
+		await review.click( { button: 'right' } );
+		await page.getByRole( 'menuitem', { name: 'Delete stage' } ).click();
+		await expect( deleteDialog ).toContainText( 'This can’t be undone.' );
+		await deleteDialog.getByRole( 'button', { name: 'Cancel' } ).click();
+		await expect( review ).toHaveCount( 1 );
+
+		await review.click( { button: 'right' } );
+		await page.getByRole( 'menuitem', { name: 'Delete stage' } ).click();
+		await deleteDialog.getByRole( 'button', { name: 'Delete' } ).click();
+		await expect( review ).toHaveCount( 0 );
 	} );
 } );
