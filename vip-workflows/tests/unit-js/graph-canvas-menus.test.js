@@ -267,6 +267,14 @@ async function choose( menu, name ) {
 	await settle();
 }
 
+// Press a button in the confirmation a menu item opened.
+async function answer( name ) {
+	fireEvent.click(
+		within( screen.getByRole( 'dialog' ) ).getByRole( 'button', { name } )
+	);
+	await settle();
+}
+
 describe( 'Stage context menu', () => {
 	it( 'selects the stage and offers its settings', async () => {
 		const { container, onSelectNode } = await renderCanvas();
@@ -292,14 +300,46 @@ describe( 'Stage context menu', () => {
 		expect( screen.queryByRole( 'menu' ) ).toBeNull();
 	} );
 
-	it( 'makes the stage final and keeps it selected', async () => {
+	// Making a stage final takes its posts out of the active workflow, in one
+	// click, on a menu where a slip is easy and nothing undoes it. So it asks.
+	it( 'asks before making the stage final, and says what that does', async () => {
+		const { container, onConnectTransition } = await renderCanvas();
+
+		const menu = await openContextMenu( stageCard( container, 'writing' ) );
+		await choose( menu, 'Make this a final stage' );
+
+		const dialog = screen.getByRole( 'dialog', {
+			name: 'Make final stage?',
+		} );
+		expect(
+			within( dialog ).getByText(
+				'Posts here leave the active workflow and won’t appear on the Kanban board or in My Queue.'
+			)
+		).toBeInTheDocument();
+		expect( onConnectTransition ).not.toHaveBeenCalled();
+	} );
+
+	it( 'leaves the stage as it was when making it final is cancelled', async () => {
+		const { container, onConnectTransition } = await renderCanvas();
+
+		const menu = await openContextMenu( stageCard( container, 'writing' ) );
+		await choose( menu, 'Make this a final stage' );
+		await answer( 'Cancel' );
+
+		expect( screen.queryByRole( 'dialog' ) ).toBeNull();
+		expect( onConnectTransition ).not.toHaveBeenCalled();
+	} );
+
+	it( 'makes the stage final and keeps it selected once confirmed', async () => {
 		const { container, onConnectTransition, onSelectNode } =
 			await renderCanvas();
 
 		const menu = await openContextMenu( stageCard( container, 'writing' ) );
 		onSelectNode.mockClear();
 		await choose( menu, 'Make this a final stage' );
+		await answer( 'Make final' );
 
+		expect( screen.queryByRole( 'dialog' ) ).toBeNull();
 		expect( onConnectTransition ).toHaveBeenCalledWith(
 			'writing',
 			END_ID,
@@ -321,6 +361,8 @@ describe( 'Stage context menu', () => {
 		onSelectNode.mockClear();
 		await choose( menu, 'Not a final stage' );
 
+		// The way back asks nothing: it only restores routing.
+		expect( screen.queryByRole( 'dialog' ) ).toBeNull();
 		expect( onDeleteEdge ).toHaveBeenCalledWith( 'publish', END_ID, null );
 		expect( onSelectNode ).toHaveBeenCalledWith( 'publish' );
 		expect( onSelectNode.mock.invocationCallOrder[ 0 ] ).toBeGreaterThan(
@@ -337,12 +379,40 @@ describe( 'Stage context menu', () => {
 		expect( itemNames( menu ) ).toContain( 'Delete stage' );
 	} );
 
-	it( 'deletes the stage', async () => {
+	it( 'asks before deleting the stage', async () => {
 		const { container, onDeleteNode } = await renderCanvas();
 
 		const menu = await openContextMenu( stageCard( container, 'writing' ) );
 		await choose( menu, 'Delete stage' );
 
+		const dialog = screen.getByRole( 'dialog', {
+			name: 'Delete this stage?',
+		} );
+		expect(
+			within( dialog ).getByText( 'This can’t be undone.' )
+		).toBeInTheDocument();
+		expect( onDeleteNode ).not.toHaveBeenCalled();
+	} );
+
+	it( 'keeps the stage when the delete is cancelled', async () => {
+		const { container, onDeleteNode } = await renderCanvas();
+
+		const menu = await openContextMenu( stageCard( container, 'writing' ) );
+		await choose( menu, 'Delete stage' );
+		await answer( 'Cancel' );
+
+		expect( screen.queryByRole( 'dialog' ) ).toBeNull();
+		expect( onDeleteNode ).not.toHaveBeenCalled();
+	} );
+
+	it( 'deletes the stage once confirmed', async () => {
+		const { container, onDeleteNode } = await renderCanvas();
+
+		const menu = await openContextMenu( stageCard( container, 'writing' ) );
+		await choose( menu, 'Delete stage' );
+		await answer( 'Delete' );
+
+		expect( screen.queryByRole( 'dialog' ) ).toBeNull();
 		expect( onDeleteNode ).toHaveBeenCalledWith( 'writing' );
 	} );
 
