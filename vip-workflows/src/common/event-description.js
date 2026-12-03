@@ -228,6 +228,33 @@ export function eventDescription( event ) {
 				toStage( eventData )
 			);
 
+			// Refused for the user's role. The stored reason is the sentence
+			// the user was shown, which tells a reviewer nothing; the roles on
+			// both sides are what the record is for. Names are the ones
+			// copied at write time, so a role renamed since still reads as it
+			// did, and a slug stands in where no name was recorded.
+			if ( 'forbidden_transition' === eventData.code ) {
+				const names = eventData.role_names || {};
+				const list = ( roles ) =>
+					( roles || [] )
+						.map( ( slug ) => names[ slug ] || slug )
+						.join( ', ' );
+
+				return withReason(
+					refused,
+					sprintf(
+						/* translators: 1: the roles the user holds. 2: the roles the transition allows. */
+						__(
+							'role not allowed (user has %1$s; transition allows %2$s)',
+							'vip-workflows'
+						),
+						list( eventData.actor_roles ) ||
+							__( 'no role', 'vip-workflows' ),
+						list( eventData.allowed_roles )
+					)
+				);
+			}
+
 			if ( eventData.reason ) {
 				return withReason( refused, eventData.reason );
 			}

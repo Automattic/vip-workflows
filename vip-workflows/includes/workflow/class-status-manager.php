@@ -926,11 +926,19 @@ class StatusManager {
 		// authored role list to consult — edit_post and the region gates above
 		// are its permission model.
 		if ( ! $is_agent_actor && ! $is_revert && ! $sequence->can_user_transition( $current_stage, $to_status ) ) {
-			return new \WP_Error(
+			$refusal = new \WP_Error(
 				'forbidden_transition',
 				__( 'Sorry, you are not allowed to make this transition.', 'vip-workflows' ),
 				array( 'status' => 403 )
 			);
+
+			// The workflow's own rule about who may take this move, and so the
+			// one refusal an approval workflow has to be able to show: someone
+			// outside the approving roles tried. The capability refusals above
+			// are the site's permissions at work, and are not recorded.
+			$this->log_blocked_transition( $post_id, (string) $current_stage, $to_status, $refusal, $this->role_refusal_details( $transition_config ) );
+
+			return $refusal;
 		}
 
 		// Reject incomplete assignments before tools run or any post state changes.
@@ -3092,8 +3100,9 @@ class StatusManager {
 	 * @param string    $from_status Current status.
 	 * @param string    $to_status   Target status.
 	 * @param \WP_Error $error       The error that blocked the transition.
+	 * @param array     $details     More to record about this kind of refusal. See role_refusal_details().
 	 */
-	private function log_blocked_transition( int $post_id, string $from_status, string $to_status, \WP_Error $error ): void {
+	private function log_blocked_transition( int $post_id, string $from_status, string $to_status, \WP_Error $error, array $details = array() ): void {
 		global $wpdb;
 
 		$error_data = $error->get_error_data();
@@ -3114,12 +3123,43 @@ class StatusManager {
 						'reason'        => $error->get_error_message(),
 						'hard_failures' => $error_data['hard_failures'] ?? array(),
 						'soft_warnings' => $error_data['soft_warnings'] ?? array(),
-					)
+					) + $details
 				),
 				'actor_id'   => get_current_user_id(),
 				'actor_type' => 'user',
 				'created_at' => current_time( 'mysql' ),
 			)
+		);
+	}
+
+	/**
+	 * What a role refusal adds to its blocked-transition row.
+	 *
+	 * Who tried is the row's actor. This says why they were refused: the roles
+	 * they hold and the roles the transition allows, as slugs, with each slug's
+	 * name as it read at the time. The names are copied for the same reason
+	 * stage labels are: a role renamed or removed later must not rewrite what
+	 * the record says.
+	 *
+	 * @param  array|null $transition_config The refused transition's authored config.
+	 * @return array{code: string, actor_roles: string[], allowed_roles: string[], role_names: array<string, string>}
+	 */
+	private function role_refusal_details( ?array $transition_config ): array {
+		$user          = get_userdata( get_current_user_id() );
+		$actor_roles   = $user ? array_values( array_map( 'strval', (array) $user->roles ) ) : array();
+		$allowed_roles = array_values( array_map( 'strval', (array) ( $transition_config['allowed_roles'] ?? array() ) ) );
+
+		$names      = wp_roles()->role_names;
+		$role_names = array();
+		foreach ( array_unique( array_merge( $actor_roles, $allowed_roles ) ) as $slug ) {
+			$role_names[ $slug ] = isset( $names[ $slug ] ) ? translate_user_role( $names[ $slug ] ) : $slug;
+		}
+
+		return array(
+			'code'          => 'forbidden_transition',
+			'actor_roles'   => $actor_roles,
+			'allowed_roles' => $allowed_roles,
+			'role_names'    => $role_names,
 		);
 	}
 
