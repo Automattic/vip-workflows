@@ -56,4 +56,37 @@ class EmailChannelConfiguredTest extends TestCase {
 
 		$this->assertSame( $expected, $channel->is_configured() );
 	}
+
+	/**
+	 * Save Email settings through the REST route, as an administrator.
+	 *
+	 * @param array<string, mixed> $settings Settings to post.
+	 * @return \WP_REST_Response
+	 */
+	private function save_through_the_route( array $settings ): \WP_REST_Response {
+		wp_set_current_user( (int) self::factory()->user->create( array( 'role' => 'administrator' ) ) );
+
+		$request = new \WP_REST_Request( 'POST', '/vip-workflows/v1/notifications/email/settings' );
+		$request->set_header( 'Content-Type', 'application/json' );
+		$request->set_body( (string) wp_json_encode( $settings ) );
+
+		$response = rest_get_server()->dispatch( $request );
+		$this->assertSame( 200, $response->get_status() );
+
+		return $response;
+	}
+
+	public function test_a_save_that_sets_a_recipient_answers_configured(): void {
+		$data = $this->save_through_the_route( array( 'notify_admins' => true ) )->get_data();
+
+		$this->assertArrayHasKey( 'configured', $data );
+		$this->assertTrue( $data['configured'] );
+	}
+
+	public function test_a_save_with_every_option_off_answers_not_configured(): void {
+		$data = $this->save_through_the_route( array( 'notify_admins' => false ) )->get_data();
+
+		$this->assertArrayHasKey( 'configured', $data );
+		$this->assertFalse( $data['configured'] );
+	}
 }

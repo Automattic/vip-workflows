@@ -416,6 +416,19 @@ export function useNotificationSettings() {
 			...prev,
 			[ channelId ]: response.settings,
 		} ) );
+
+		// A save can set a channel up, or leave it with nobody to notify. The
+		// card reads `configured` for its "Setup needed" badge and its test
+		// action, so take the saved answer rather than wait for a reload.
+		if ( 'boolean' === typeof response.configured ) {
+			setChannels( ( prev ) =>
+				prev.map( ( channel ) =>
+					channel.id === channelId
+						? { ...channel, configured: response.configured }
+						: channel
+				)
+			);
+		}
 	};
 
 	/**
