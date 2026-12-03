@@ -151,9 +151,18 @@ class MediaProcessor {
 			return self::transcription_key_error();
 		}
 
-		$config_check = $this->check_configuration();
-		if ( is_wp_error( $config_check ) ) {
-			return $config_check;
+		/*
+		 * Transcription goes to OpenAI with OpenAI's key, whatever provider the
+		 * site selected, so the selected provider's configuration is not a
+		 * reason to refuse it. Only the summary that follows uses that
+		 * provider, and transcribe_audio_video() does without one when it
+		 * can't be made.
+		 */
+		if ( ! self::needs_transcription( $mime_type ) ) {
+			$config_check = $this->check_configuration();
+			if ( is_wp_error( $config_check ) ) {
+				return $config_check;
+			}
 		}
 
 		if ( ! file_exists( $file_path ) ) {
@@ -237,7 +246,10 @@ class MediaProcessor {
 	 * Transcription requires OpenAI specifically — `call_whisper_api()` posts to
 	 * OpenAI's endpoint directly and honors no provider selection — so it can fail
 	 * on a site whose selected provider is configured and working. The summary step
-	 * that follows does go through the selected provider.
+	 * that follows does go through the selected provider. Where that provider
+	 * isn't set up, or the summary fails, the transcript is returned on its own:
+	 * the source is still usable, and the transcript is the part that cost a
+	 * request to get.
 	 *
 	 * @param string $file_path Full path to the audio/video file.
 	 * @return array|WP_Error Transcription and summary result.
@@ -262,13 +274,15 @@ class MediaProcessor {
 			return $transcript;
 		}
 
-		// Generate summary.
-		$summary = $this->summarize_text( $transcript, 'audio/video transcript' );
+		// Generate summary, where the selected provider can be asked for one.
+		$summary = AiAvailability::is_configured()
+			? $this->summarize_text( $transcript, 'audio/video transcript' )
+			: null;
 
 		return array(
 			'type'         => 'transcript',
 			'content'      => $transcript,
-			'summary'      => is_wp_error( $summary ) ? null : $summary,
+			'summary'      => is_string( $summary ) ? $summary : null,
 			'processed_at' => current_time( 'mysql' ),
 		);
 	}
@@ -331,10 +345,10 @@ class MediaProcessor {
 	 *
 	 * Sends the raw file to OpenAI whatever provider the site selected. Audio
 	 * and video upload without an OpenAI key (the Ideation screens warn that
-	 * they won't be transcribed). `process_file()` fails them for that before
-	 * its provider-configuration check, so the card names the key; this check
-	 * stays for direct callers of `transcribe_audio_video()`. Either way no
-	 * request is made, and the source's retry runs again once a key is added.
+	 * they won't be transcribed). `process_file()` fails them for that first,
+	 * so the card names the key; this check stays for direct callers of
+	 * `transcribe_audio_video()`. Either way no request is made, and the
+	 * source's retry runs again once a key is added.
 	 *
 	 * @param string $file_path Full path to the audio/video file.
 	 * @return string|WP_Error Transcript text or error.

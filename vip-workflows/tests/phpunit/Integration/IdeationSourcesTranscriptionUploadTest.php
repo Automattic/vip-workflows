@@ -378,11 +378,6 @@ class IdeationSourcesTranscriptionUploadTest extends TestCase
         $this->assertSame( 'error', $this->source_row( $source_id )['processing_status'] );
 
         $this->use_backend( array( 'openai' => 'sk-test' ) );
-        if ( ! AiAvailability::is_configured() ) {
-            // process_file() asks about the selected provider before routing,
-            // so the job can't reach transcription here.
-            $this->markTestSkipped( 'OpenAI is not registered with the AI Client in this environment.' );
-        }
 
         $retry = rest_get_server()->dispatch(
             new WP_REST_Request( 'POST', '/vip-workflows/v1/ideation/' . $this->project_id . '/sources/' . $source_id . '/retry' )
@@ -396,6 +391,80 @@ class IdeationSourcesTranscriptionUploadTest extends TestCase
         $this->assertStringContainsString( 'api.openai.com/v1/audio/transcriptions', $this->fetched[0] );
         $error = json_decode( (string) $this->source_row( $source_id )['ai_analysis'], true )['error'] ?? '';
         $this->assertNotSame( self::MESSAGE, $error );
+    }
+
+    /**
+     * Transcription needs the OpenAI key and nothing else. With that key, a
+     * selected provider that isn't set up does not stop the file being sent:
+     * only the summary afterwards uses the selected provider.
+     */
+    public function test_audio_is_sent_for_transcription_when_the_selected_provider_is_not_set_up(): void
+    {
+        $this->use_backend( array( 'openai' => 'sk-test' ) );
+        update_option( 'vip_workflows_ai_provider', 'anthropic' );
+        $this->assertFalse( AiAvailability::is_configured(), 'Anthropic is selected and has no key.' );
+
+        $response  = $this->upload( 'song.mp3', self::bytes( 'mp3' ), 'audio/mpeg' );
+        $source_id = (string) $response->get_data()['source_id'];
+
+        ( new SourceProcessingJob() )->process( $this->project_id, $source_id );
+
+        $this->assertCount( 1, $this->fetched, 'The file went to OpenAI, and nothing was asked of the selected provider.' );
+        $this->assertStringContainsString( 'api.openai.com/v1/audio/transcriptions', $this->fetched[0] );
+
+        // The request is blocked here, so the source fails, with the network's
+        // answer and not a sentence about the provider transcription doesn't use.
+        $error = json_decode( (string) $this->source_row( $source_id )['ai_analysis'], true )['error'] ?? '';
+        $this->assertStringNotContainsString( 'not configured', $error );
+        $this->assertSame( 'No network in this test.', $error );
+    }
+
+    /**
+     * When the transcript comes back and the summary can't be made, the source
+     * is complete: it keeps its transcript, with no summary.
+     */
+    public function test_a_transcript_is_kept_without_a_summary_when_the_selected_provider_is_not_set_up(): void
+    {
+        $this->use_backend( array( 'openai' => 'sk-test' ) );
+        update_option( 'vip_workflows_ai_provider', 'anthropic' );
+
+        // OpenAI answers the transcription. Every other request stays blocked.
+        add_filter(
+            'pre_http_request',
+            static function ( $preempt, $args, $url ) {
+                if ( ! str_contains( (string) $url, 'api.openai.com/v1/audio/transcriptions' ) ) {
+                    return $preempt;
+                }
+
+                return array(
+                    'headers'  => array(),
+                    'body'     => (string) wp_json_encode( array( 'text' => 'The council voted to add twelve kilometres of cycle lanes.' ) ),
+                    'response' => array(
+                        'code'    => 200,
+                        'message' => 'OK',
+                    ),
+                    'cookies'  => array(),
+                    'filename' => null,
+                );
+            },
+            20,
+            3
+        );
+
+        $response  = $this->upload( 'song.mp3', self::bytes( 'mp3' ), 'audio/mpeg' );
+        $source_id = (string) $response->get_data()['source_id'];
+
+        ( new SourceProcessingJob() )->process( $this->project_id, $source_id );
+
+        $row = $this->source_row( $source_id );
+        $this->assertSame( 'complete', $row['processing_status'] );
+
+        $analysis = json_decode( (string) $row['ai_analysis'], true );
+        $this->assertArrayNotHasKey( 'error', $analysis );
+        $this->assertArrayNotHasKey( 'summary', $analysis );
+        $this->assertStringContainsString( 'twelve kilometres of cycle lanes', (string) wp_json_encode( $row ) );
+
+        $this->assertCount( 1, $this->fetched, 'Only the transcription was requested: no summary was asked for.' );
     }
 
     /* ---------------------------------------------------------------------
