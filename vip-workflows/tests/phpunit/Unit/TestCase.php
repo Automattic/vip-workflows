@@ -299,11 +299,11 @@ abstract class TestCase extends YoastTestCase
             ->byDefault();
         $wpdb->shouldReceive( 'get_var' )
             ->with( \Mockery::pattern( '/^stage-read:\d+$/' ) )
-            ->andReturnUsing( fn( $read ) => get_post_meta( (int) substr( $read, 11 ), '_vip_workflows_current_stage_key', true ) )
+            ->andReturnUsing( fn( $read ) => get_post_meta( (int) explode( ':', $read )[1], '_vip_workflows_current_stage_key', true ) )
             ->byDefault();
         $wpdb->shouldReceive( 'get_var' )
             ->with( \Mockery::pattern( '/^status-read:\d+$/' ) )
-            ->andReturnUsing( fn( $read ) => get_post_status( (int) substr( $read, 12 ) ) )
+            ->andReturnUsing( fn( $read ) => get_post_status( (int) explode( ':', $read )[1] ) )
             ->byDefault();
     }
 
