@@ -307,8 +307,10 @@ class NotificationsController extends WP_REST_Controller {
 
 		return new WP_REST_Response(
 			array(
-				'success'  => true,
-				'settings' => $channel->get_settings(),
+				'success'    => true,
+				'settings'   => $channel->get_settings(),
+				// The screen shows "Setup needed" from this, and a save can change it.
+				'configured' => $channel->is_configured(),
 			)
 		);
 	}
