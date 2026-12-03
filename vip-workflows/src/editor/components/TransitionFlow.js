@@ -831,6 +831,18 @@ export function TransitionFlow() {
 					return;
 				}
 
+				// Held with nothing to show: nothing moved and there is
+				// nothing to confirm. A held answer is not a status payload,
+				// so it is not adopted as one; the post is read again, the
+				// same as for a Go back held this way. The server sends no
+				// such answer today.
+				if ( response.warnings_pending ) {
+					setTransitioningTo( null );
+					setWarningsModal( null );
+					fetchWorkflowStatus();
+					return;
+				}
+
 				// A transition that leaves the user's role with no permitted
 				// transitions is not a lockout: they keep `edit_post` and stay
 				// in the editor with their unsaved work. The surfaces simply
