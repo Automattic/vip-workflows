@@ -280,6 +280,7 @@ class StatusManagerTest extends TestCase
             ->andReturn( 'assignment-read' )
             ->byDefault();
         $wpdb->shouldReceive( 'get_results' )->with( 'assignment-read' )->andReturn( array() )->byDefault();
+        $this->answer_pre_write_reads( $wpdb );
         $wpdb->shouldReceive( 'insert' )->andReturn( true )->byDefault();
         $wpdb->insert_id = 1;
         return $wpdb;
@@ -818,10 +819,10 @@ class StatusManagerTest extends TestCase
         );
         $this->stub_transition_context( $post, 'draft' );
         Functions\when( 'current_user_can' )->justReturn( true );
-        $status_reads = 0;
+        $committed = array();
         Functions\when( 'get_post_status' )->alias(
-            function () use ( &$status_reads ) {
-                return 1 === ++$status_reads ? 'draft' : 'publish';
+            function () use ( &$committed ) {
+                return array() === $committed ? 'draft' : 'publish';
             }
         );
 
@@ -832,7 +833,6 @@ class StatusManagerTest extends TestCase
                 return true;
             }
         );
-        $committed = array();
         Functions\when( 'wp_update_post' )->alias(
             function ( $data, $wp_error = false ) use ( &$committed ) {
                 $committed[] = $data['post_status'];
@@ -872,16 +872,15 @@ class StatusManagerTest extends TestCase
         );
         $this->stub_transition_context( $post, 'review' );
         Functions\when( 'current_user_can' )->justReturn( true );
-        // First read (previous_status capture, before any write) sees draft;
+        // Reads before the status write (previous_status capture) see draft;
         // every later read sees the committed publish.
-        $status_reads = 0;
+        $sequence = array();
         Functions\when( 'get_post_status' )->alias(
-            function () use ( &$status_reads ) {
-                return 1 === ++$status_reads ? 'draft' : 'publish';
+            function () use ( &$sequence ) {
+                return array() === $sequence ? 'draft' : 'publish';
             }
         );
 
-        $sequence = array();
         Functions\when( 'wp_update_post' )->alias(
             function ( $data, $wp_error = false ) use ( &$sequence ) {
                 $sequence[] = array( 'wp_update_post', $data['post_status'] );
@@ -985,6 +984,109 @@ class StatusManagerTest extends TestCase
     }
 
     /**
+     * A crossing whose stage re-check fails as a query writes nothing and
+     * reports a failed read, not a race.
+     */
+    public function test_crossing_whose_stage_read_fails_writes_nothing(): void
+    {
+        $post = $this->create_mock_post(
+            array(
+                'ID'          => 1,
+                'post_status' => 'draft',
+            )
+        );
+        $this->stub_transition_context( $post, 'review' );
+        Functions\when( 'current_user_can' )->justReturn( true );
+        Functions\when( 'get_post_status' )->justReturn( 'draft' );
+        $this->fail_pre_write_read( 'stage-read' );
+
+        Functions\expect( 'wp_update_post' )->never();
+        Functions\expect( 'update_post_meta' )->never();
+
+        $result = $this->status_manager->transition( 1, 'published' );
+
+        $this->assertInstanceOf( \WP_Error::class, $result );
+        $this->assertSame( 'transition_read_failed', $result->get_error_code() );
+        $this->assertSame( 500, $result->get_error_data()['status'] );
+    }
+
+    /**
+     * A crossing whose status read before its write fails as a query writes
+     * nothing either: it could not put that status back if it lost its race.
+     */
+    public function test_crossing_whose_status_read_fails_writes_nothing(): void
+    {
+        $post = $this->create_mock_post(
+            array(
+                'ID'          => 1,
+                'post_status' => 'draft',
+            )
+        );
+        $this->stub_transition_context( $post, 'review' );
+        Functions\when( 'current_user_can' )->justReturn( true );
+        Functions\when( 'get_post_status' )->justReturn( 'draft' );
+        $this->fail_pre_write_read( 'status-read' );
+
+        Functions\expect( 'wp_update_post' )->never();
+        Functions\expect( 'update_post_meta' )->never();
+
+        $result = $this->status_manager->transition( 1, 'published' );
+
+        $this->assertInstanceOf( \WP_Error::class, $result );
+        $this->assertSame( 'transition_read_failed', $result->get_error_code() );
+        $this->assertSame( 500, $result->get_error_data()['status'] );
+    }
+
+    /**
+     * A status read that finds no row, as a replica that hasn't got a new
+     * post yet would, has no status to put back either, so it writes nothing.
+     */
+    public function test_crossing_whose_status_read_finds_no_row_writes_nothing(): void
+    {
+        global $wpdb;
+
+        $post = $this->create_mock_post(
+            array(
+                'ID'          => 1,
+                'post_status' => 'draft',
+            )
+        );
+        $this->stub_transition_context( $post, 'review' );
+        Functions\when( 'current_user_can' )->justReturn( true );
+        Functions\when( 'get_post_status' )->justReturn( 'draft' );
+        $wpdb->shouldReceive( 'get_var' )->with( Mockery::pattern( '/^status-read:\d+$/' ) )->andReturn( null );
+
+        Functions\expect( 'wp_update_post' )->never();
+        Functions\expect( 'update_post_meta' )->never();
+
+        $result = $this->status_manager->transition( 1, 'published' );
+
+        $this->assertInstanceOf( \WP_Error::class, $result );
+        $this->assertSame( 'transition_read_failed', $result->get_error_code() );
+        $this->assertSame( 500, $result->get_error_data()['status'] );
+    }
+
+    /**
+     * Make one of a crossing's pre-write reads fail as a query: it returns
+     * null and leaves $wpdb->last_error set.
+     *
+     * @param string $read 'stage-read' or 'status-read'.
+     */
+    private function fail_pre_write_read( string $read ): void
+    {
+        global $wpdb;
+
+        $wpdb->shouldReceive( 'get_var' )
+            ->with( Mockery::pattern( '/^' . $read . ':\d+$/' ) )
+            ->andReturnUsing(
+                function () use ( $wpdb ) {
+                    $wpdb->last_error = 'MySQL server has gone away';
+                    return null;
+                }
+            );
+    }
+
+    /**
      * Core may coerce a publish write to `future` for a future-dated post. The
      * coercion is accepted silently and the committed status is reported.
      */
@@ -998,13 +1100,18 @@ class StatusManagerTest extends TestCase
         );
         $this->stub_transition_context( $post, 'review' );
         Functions\when( 'current_user_can' )->justReturn( true );
-        Functions\when( 'wp_update_post' )->justReturn( 1 );
+        $written = false;
+        Functions\when( 'wp_update_post' )->alias(
+            function () use ( &$written ) {
+                $written = true;
+                return 1;
+            }
+        );
         // Core committed `future`, not the `publish` that was asked for; the
-        // pre-write read sees the old draft.
-        $status_reads = 0;
+        // pre-write reads see the old draft.
         Functions\when( 'get_post_status' )->alias(
-            function () use ( &$status_reads ) {
-                return 1 === ++$status_reads ? 'draft' : 'future';
+            function () use ( &$written ) {
+                return $written ? 'future' : 'draft';
             }
         );
         Functions\when( 'update_post_meta' )->justReturn( true );
@@ -1894,13 +2001,18 @@ class StatusManagerTest extends TestCase
         Functions\when( 'current_user_can' )->justReturn( false );
         Functions\when( 'user_can' )->justReturn( true );
 
-        $status_reads = 0;
+        $written = false;
         Functions\when( 'get_post_status' )->alias(
-            function () use ( &$status_reads ) {
-                return 1 === ++$status_reads ? 'draft' : 'publish';
+            function () use ( &$written ) {
+                return $written ? 'publish' : 'draft';
             }
         );
-        Functions\when( 'wp_update_post' )->alias( fn( $data ) => $data['ID'] );
+        Functions\when( 'wp_update_post' )->alias(
+            function ( $data ) use ( &$written ) {
+                $written = true;
+                return $data['ID'];
+            }
+        );
         Functions\when( 'update_post_meta' )->justReturn( true );
 
         $result = $this->status_manager->transition(
