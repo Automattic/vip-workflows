@@ -474,6 +474,7 @@ class TransitionInvariantsIntegrationTest extends TestCase
 		$this->assertSame( array( 'review', 'pending' ), $this->stored_state( $post_id ) );
 		$this->assertInstanceOf( 'WP_Error', $result );
 		$this->assertSame( 'transition_read_failed', $result->get_error_code() );
+		$this->assertSame( 500, $result->get_error_data()['status'] );
 	}
 
 	/**
