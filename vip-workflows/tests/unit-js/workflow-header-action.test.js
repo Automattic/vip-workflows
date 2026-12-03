@@ -1813,6 +1813,66 @@ describe( 'WorkflowHeaderAction', () => {
 	} );
 
 	/**
+	 * A run stopped at the publish boundary has finished too: the agent wrote
+	 * the post before its move was held. Whichever of the offered moves a
+	 * person takes from this editor moves the agent's version, and saves
+	 * nothing over it. The other route is the one pressed here, so the
+	 * publish confirmation stays out of the way.
+	 */
+	it( 'moves on from a run held at the publish boundary without saving over the agent', async () => {
+		jest.useFakeTimers();
+
+		try {
+			await renderHeader(
+				statusResponse( { agent_pending: true, transitions: [] } )
+			);
+			await act( async () => {} );
+
+			apiFetch.mockImplementation( ( { path } ) =>
+				Promise.resolve(
+					path === TRANSITION_PATH
+						? statusResponse()
+						: statusResponse( {
+								transitions: [ TO_REVIEW, TO_LIVE ],
+								agent_job: {
+									status: 'failed',
+									error: 'The agent run completed, but attempted to publish this post. AI stages are not permitted to publish.',
+									held: {
+										to: 'live',
+										label: 'Live',
+										outcome: 'pass',
+									},
+								},
+							} )
+				)
+			);
+			setCoreEditor( { dirty: true } );
+
+			await act( async () => {
+				jest.advanceTimersByTime( 5000 );
+			} );
+
+			await pressSendToReview();
+
+			// The author has typed since; the agent's version is what moves.
+			expect(
+				await screen.findByText( 'Your edits won’t move' )
+			).toBeInTheDocument();
+			expect( transitionPosts() ).toHaveLength( 0 );
+			await pressDialogButton( 'Move the agent’s version' );
+
+			await waitFor( () =>
+				expect( transitionPosts() ).toEqual( [
+					expect.objectContaining( { to_status: 'review' } ),
+				] )
+			);
+			expect( savePost ).not.toHaveBeenCalled();
+		} finally {
+			jest.useRealTimers();
+		}
+	} );
+
+	/**
 	 * A move into an AI stage can start from the header with the sidebar
 	 * closed, so waiting on the agent cannot be the sidebar panel's job: the
 	 * flow polls, and offers the reload once the agent has rewritten a post

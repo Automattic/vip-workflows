@@ -411,6 +411,12 @@ export function WorkflowPanel() {
 
 	const agentFailed = agentJob?.status === 'failed';
 
+	// A run stopped at the publish boundary did not fail: it chose a move it
+	// may not make. That move is a person's now, and the rail offers it with
+	// the stage's other routed moves, so Run again and Go back stay but
+	// neither leads.
+	const agentHeld = agentFailed ? agentJob.held || null : null;
+
 	return (
 		<Stack
 			ref={ panelRef }
@@ -482,7 +488,9 @@ export function WorkflowPanel() {
 			     back returns the post the way it came; the server names that
 			     destination (agent_job.revert_to) exactly when it will honor the
 			     move. Without either, the stage's routed transitions are
-			     released and the rail below carries them. */ }
+			     released and the rail below carries them. A move held at the
+			     publish boundary (agent_job.held) releases them too, beside
+			     both actions. */ }
 			{ ! agentPending && agentFailed && (
 				// wpds-allow R7 -- error surface (background + border + radius) whose title, error line and button sit at three different distances; <Stack> draws none of the three and has one uniform gap.
 				<div className="vip-workflows-panel__agent-failed">
@@ -491,10 +499,15 @@ export function WorkflowPanel() {
 						render={ <p /> }
 						className="vip-workflows-panel__agent-failed-title"
 					>
-						{ __(
-							'The AI agent could not finish.',
-							'vip-workflows'
-						) }
+						{ agentHeld
+							? __(
+									'The AI agent’s move needs a person.',
+									'vip-workflows'
+								)
+							: __(
+									'The AI agent could not finish.',
+									'vip-workflows'
+								) }
 					</Text>
 					{ agentJob?.error && (
 						<Text
@@ -509,7 +522,9 @@ export function WorkflowPanel() {
 						<Stack direction="row" gap="sm" wrap="wrap">
 							{ agentJob?.can_rerun && (
 								<Button
-									variant="primary"
+									variant={
+										agentHeld ? 'secondary' : 'primary'
+									}
 									size="compact"
 									onClick={ handleAgentRerun }
 									isBusy={ transitioningTo === current?.key }
@@ -521,7 +536,7 @@ export function WorkflowPanel() {
 							{ agentJob?.revert_to && (
 								<Button
 									variant={
-										agentJob?.can_rerun
+										agentJob?.can_rerun || agentHeld
 											? 'secondary'
 											: 'primary'
 									}
@@ -572,8 +587,8 @@ export function WorkflowPanel() {
 			     (StatusManager::agent_owns_stage_exits) — the rail renders the
 			     sequence's routed outcomes in their place, and the failed
 			     state's ways out are the Run again and Go back buttons above.
-			     Only a failure whose
-			     origin cannot be resolved releases the routed transitions here,
+			     Only a failure whose origin cannot be resolved, or a move held
+			     at the publish boundary, releases the routed transitions here,
 			     so a failed agent never strands the post.
 
 			     The transition flow still confirms before interrupting a run:
@@ -586,6 +601,7 @@ export function WorkflowPanel() {
 				allStatuses={ allStatuses }
 				agentPending={ !! agentPending }
 				agentFailed={ agentFailed }
+				agentHeld={ agentHeld }
 				agentLastRun={ workflow?.agent_last_run || null }
 				transitioning={ transitioning }
 				transitioningTo={ transitioningTo }

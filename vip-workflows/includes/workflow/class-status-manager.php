@@ -240,10 +240,62 @@ class StatusManager {
 	}
 
 	/**
+	 * The move a stage agent chose and the publication policy held, or null.
+	 *
+	 * An agent's route into `publish` or `private` is held unless the sequence
+	 * opts in (StageAgentRunner::holds_publication()). The run stops in place and
+	 * its marker keeps the move: where the post was going, on which outcome, and
+	 * the comment the exit would have carried. That move is a person's to make,
+	 * so this is what hands the stage's routed transitions back to people (see
+	 * agent_owns_stage_exits) while Go back and Run again stay on offer.
+	 *
+	 * Resolves only when the post's current stage is AI-owned, its job marker
+	 * records a failure for that same stage with a held move, and the sequence
+	 * still defines the stage the move goes to.
+	 *
+	 * @param  int $post_id Post ID.
+	 * @return array{to_status:string,outcome:string,comment:string}|null
+	 */
+	public function get_agent_held_route( int $post_id ): ?array {
+		$sequence = $this->get_sequence_for_post( $post_id );
+		if ( ! $sequence ) {
+			return null;
+		}
+
+		$current_stage = (string) get_post_meta( $post_id, self::STAGE_META_KEY, true );
+		$stage_config  = $sequence->get_status( $current_stage );
+		if ( ! is_array( $stage_config ) || empty( $stage_config['agent']['ability_id'] ) ) {
+			return null;
+		}
+
+		$job = StageAgentRunner::read_job_marker( $post_id );
+		if (
+			! is_array( $job )
+			|| 'failed' !== ( $job['status'] ?? '' )
+			|| ( $job['stage_key'] ?? '' ) !== $current_stage
+			|| ! is_array( $job['held'] ?? null )
+		) {
+			return null;
+		}
+
+		$to_status = (string) ( $job['held']['to_status'] ?? '' );
+		if ( '' === $to_status || null === $sequence->get_status( $to_status ) ) {
+			return null;
+		}
+
+		return array(
+			'to_status' => $to_status,
+			'outcome'   => (string) ( $job['held']['outcome'] ?? '' ),
+			'comment'   => (string) ( $job['held']['comment'] ?? '' ),
+		);
+	}
+
+	/**
 	 * Return a post whose stage agent failed in place to the stage it came from.
 	 *
-	 * The one exit a failed AI stage offers people (the stage's own transitions
-	 * belong to its agent — see agent_owns_stage_exits). It is not an authored
+	 * The one exit a failed AI stage offers people, unless the run stopped on a
+	 * publication hold (the stage's own transitions belong to its agent — see
+	 * agent_owns_stage_exits). It is not an authored
 	 * edge, so the move runs as an `agent_revert` through transition(), which
 	 * skips the edge and role checks an edge would carry while keeping the core
 	 * capability gates, the region machinery, and the audit trail.
@@ -345,6 +397,37 @@ class StatusManager {
 		StageAgentRunner::take_job_marker( $post_id, $reverting );
 
 		return true;
+	}
+
+	/**
+	 * The comment a stage agent's held move carries, when this is that move.
+	 *
+	 * Two kinds of move wait for a person: one stopped by soft warnings, which
+	 * counts only once the person acknowledges them, and one the publication
+	 * policy held. Either keeps the comment the agent's own exit would have
+	 * carried: an errored run's error, or a `fail` verdict's summary.
+	 *
+	 * @param  int    $post_id       Post ID.
+	 * @param  string $current_stage Stage the post sits in.
+	 * @param  string $to_status     Stage the person is moving it to.
+	 * @param  bool   $acknowledged  Whether the person acknowledged soft warnings.
+	 * @return string The comment, or '' when the move is not a held one or carries none.
+	 */
+	private function held_agent_comment( int $post_id, string $current_stage, string $to_status, bool $acknowledged ): string {
+		$job = get_post_meta( $post_id, StageAgentRunner::JOB_META, true );
+		if ( ! is_array( $job ) || ( $job['stage_key'] ?? '' ) !== $current_stage ) {
+			return '';
+		}
+
+		if ( 'warnings_pending' === ( $job['status'] ?? '' ) ) {
+			return $acknowledged && ( $job['to_status'] ?? '' ) === $to_status
+				? (string) ( $job['comment'] ?? '' )
+				: '';
+		}
+
+		$held = $this->get_agent_held_route( $post_id );
+
+		return null !== $held && $held['to_status'] === $to_status ? $held['comment'] : '';
 	}
 
 	/**
@@ -457,6 +540,11 @@ class StatusManager {
 	 * instead (never the unrouted ones — get_available_transitions filters
 	 * those in every state).
 	 *
+	 * Released too when the run stopped on a publication hold
+	 * (get_agent_held_route), go-back or not. The agent decided and may not act
+	 * on it, so going back and coming in again would only run it to the same
+	 * stop: the move is a person's, under the transition's own rules.
+	 *
 	 * @param  int    $post_id   Post ID.
 	 * @param  string $stage_key Stage the post currently sits in.
 	 * @param  array  $status    The stage's sequence config.
@@ -469,6 +557,10 @@ class StatusManager {
 
 		if ( $this->has_pending_agent_job( $post_id, $stage_key ) ) {
 			return true;
+		}
+
+		if ( null !== $this->get_agent_held_route( $post_id ) ) {
+			return false;
 		}
 
 		return null !== $this->get_agent_revert_stage( $post_id );
@@ -493,8 +585,9 @@ class StatusManager {
 	 * the stage: the agent will not take it, and the editor draws it disabled.
 	 * Once the stage is released (see agent_owns_stage_exits) it comes back —
 	 * the agent is not going to move the post, and withholding the route would
-	 * strand a post whose only routes publish. Pass the post to get that
-	 * answer; without one the route is always left out.
+	 * strand a post whose only routes publish. A run stopped on that hold
+	 * releases the stage itself, which is how the held move reaches a person.
+	 * Pass the post to get that answer; without one the route is always left out.
 	 *
 	 * @param  Sequence $sequence The sequence the stage belongs to.
 	 * @param  ?array   $status   The stage's sequence config.
@@ -731,20 +824,15 @@ class StatusManager {
 		// REST surface forwards it.
 		$is_revert = ! $is_agent_actor && ! empty( $options['agent_revert'] );
 
-		// A person confirming a stage agent's move that was held for soft
-		// warnings keeps the agent's summary as the move's comment unless they
-		// bring their own. Here rather than in one surface, so REST, the
-		// transition-post ability and MCP all keep it.
-		if ( ! $is_agent_actor && ! empty( $options['acknowledge_warnings'] ) && '' === trim( (string) ( $options['comment'] ?? '' ) ) ) {
-			$held = get_post_meta( $post_id, StageAgentRunner::JOB_META, true );
-			if (
-				is_array( $held )
-				&& 'warnings_pending' === ( $held['status'] ?? '' )
-				&& ( $held['stage_key'] ?? '' ) === $current_stage
-				&& ( $held['to_status'] ?? '' ) === $to_status
-				&& '' !== (string) ( $held['comment'] ?? '' )
-			) {
-				$options['comment'] = (string) $held['comment'];
+		// A person making a stage agent's move for it — one held for soft
+		// warnings, which they confirm, or one the publication policy held —
+		// keeps the agent's comment as the move's own unless they bring theirs.
+		// Here rather than in one surface, so REST, the transition-post ability
+		// and MCP all keep it.
+		if ( ! $is_agent_actor && ! $is_revert && '' === trim( (string) ( $options['comment'] ?? '' ) ) ) {
+			$held_comment = $this->held_agent_comment( $post_id, (string) $current_stage, $to_status, ! empty( $options['acknowledge_warnings'] ) );
+			if ( '' !== $held_comment ) {
+				$options['comment'] = $held_comment;
 			}
 		}
 

@@ -811,8 +811,9 @@ class StatusManagerAgentGatingTest extends TestCase
      * A route into a publishing stage the sequence has not opted into is held
      * for the agent (StageAgentRunner::holds_publication), and the editor draws
      * it disabled. While the agent owns the stage it is withheld from people
-     * too — here a failed run whose go-back is the one exit — and transition()
-     * refuses it.
+     * too — here a run that failed for a reason of its own, whose go-back is the
+     * one exit — and transition() refuses it. Only a run the publication policy
+     * stopped hands the route to a person (see released_agent_jobs()).
      */
     public function test_publish_held_route_is_refused_while_the_agent_owns_the_stage(): void
     {
@@ -900,6 +901,23 @@ class StatusManagerAgentGatingTest extends TestCase
                     'to_status' => 'review',
                 ),
             ),
+            // The run finished and the policy stopped its move. The origin is
+            // known, so Go back is offered too, but the decision the agent
+            // could not take is a person's now.
+            'publication hold' => array(
+                array(
+                    'stage_key'  => 'ai_desk',
+                    'status'     => 'failed',
+                    'ability_id' => 'x',
+                    'error'      => 'The publishing route was held.',
+                    'from_stage' => 'draft',
+                    'held'       => array(
+                        'to_status' => 'review',
+                        'outcome'   => 'pass',
+                        'comment'   => '',
+                    ),
+                ),
+            ),
         );
     }
 
@@ -955,10 +973,15 @@ class StatusManagerAgentGatingTest extends TestCase
         $this->assertSame( 'forbidden_region_crossing', $result->get_error_code() );
     }
 
-    /** Handback does not waive the role permission on the authored edge. */
-    public function test_released_publish_route_still_requires_transition_permission(): void
+    /**
+     * Handback does not waive the role permission on the authored edge.
+     *
+     * @dataProvider released_agent_jobs
+     * @param mixed $job Released job marker.
+     */
+    public function test_released_publish_route_still_requires_transition_permission( $job ): void
     {
-        $this->stub_post_in_ai_stage( '' );
+        $this->stub_post_in_ai_stage( $job );
         $this->stub_current_user_roles( array( 'editor' ) );
         $this->stub_granted_caps();
         Functions\expect( 'wp_update_post' )->never();
@@ -975,10 +998,25 @@ class StatusManagerAgentGatingTest extends TestCase
         $this->assertSame( 'forbidden_transition', $result->get_error_code() );
     }
 
-    /** Confirming an agent's warning decision cannot waive a required check. */
-    public function test_released_publish_route_still_runs_required_checks(): void
+    /** A move an agent left for a person, and how the person asks for it. */
+    public static function agent_moves_left_for_a_person(): array
     {
-        $this->stub_post_in_ai_stage( self::released_agent_jobs()['warnings pending'][0] );
+        return array(
+            'warnings pending, confirmed' => array( self::released_agent_jobs()['warnings pending'][0], array( 'acknowledge_warnings' => true ) ),
+            'publication hold'            => array( self::released_agent_jobs()['publication hold'][0], array() ),
+        );
+    }
+
+    /**
+     * Taking a move an agent left for a person cannot waive a required check.
+     *
+     * @dataProvider agent_moves_left_for_a_person
+     * @param array $job     Job marker.
+     * @param array $options Transition options the person sends.
+     */
+    public function test_released_publish_route_still_runs_required_checks( array $job, array $options ): void
+    {
+        $this->stub_post_in_ai_stage( $job );
         $this->stub_current_user_roles( array( 'editor' ) );
         $this->stub_granted_caps();
         Functions\when( 'get_option' )->alias(
@@ -1005,7 +1043,7 @@ class StatusManagerAgentGatingTest extends TestCase
         $sequence->shouldReceive( 'can_user_transition' )->andReturn( true );
         $sequence->shouldReceive( 'get_missing_required_metadata' )->andReturn( array() );
 
-        $result = $this->gated_status_manager( $sequence )->transition( 42, 'review', array( 'acknowledge_warnings' => true ) );
+        $result = $this->gated_status_manager( $sequence )->transition( 42, 'review', $options );
 
         $this->assertInstanceOf( 'WP_Error', $result );
         $this->assertSame( 'tool_check_failed', $result->get_error_code() );

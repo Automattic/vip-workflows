@@ -139,7 +139,9 @@ export function WorkflowHeaderAction() {
 	// A stage whose agent failed withholds its exits, so it has no primary
 	// transition. Its action is to run the agent again, in place, when the
 	// server says it can; otherwise to go back where the post came from, which
-	// the server names exactly when it will honor the move.
+	// the server names exactly when it will honor the move. A move held at the
+	// publish boundary is the exception: its exits are offered, so the primary
+	// transition leads as on any other stage.
 	const agentFailed =
 		! workflow?.agent_pending && 'failed' === workflow?.agent_job?.status;
 	const canRerun = agentFailed && !! workflow.agent_job.can_rerun;
@@ -307,6 +309,11 @@ export function WorkflowHeaderAction() {
 								agentPending={ !! workflow.agent_pending }
 								agentFailed={
 									'failed' === workflow.agent_job?.status
+								}
+								agentHeld={
+									'failed' === workflow.agent_job?.status
+										? workflow.agent_job.held || null
+										: null
 								}
 								agentLastRun={ workflow.agent_last_run || null }
 								transitioning={ transitioning }

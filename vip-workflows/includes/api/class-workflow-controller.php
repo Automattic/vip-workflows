@@ -678,21 +678,31 @@ class WorkflowController extends WP_REST_Controller {
 			$options['input_data'] = $input_data;
 		}
 
-		// A person can finish a warning-held agent route through this same
-		// endpoint. Capture the exact marker before transition() moves the post so
-		// a successful acknowledgement can resolve the run without mistaking an
-		// unrelated human transition or a stale marker for the agent's decision.
+		// A person can finish a held agent route through this same endpoint: one
+		// held for soft warnings, once they acknowledge them, or one the
+		// publication policy held. Capture the exact marker before transition()
+		// moves the post so a successful move can resolve the run without
+		// mistaking an unrelated human transition or a stale marker for the
+		// agent's decision.
 		$agent_job      = get_post_meta( $post_id, \VIPWorkflows\Workflow\StageAgentRunner::JOB_META, true );
 		$current_stage  = get_post_meta( $post_id, StatusManager::STAGE_META_KEY, true );
 		$held_agent_job = null;
-		if (
-			$acknowledge_warnings
-			&& is_array( $agent_job )
-			&& 'warnings_pending' === ( $agent_job['status'] ?? '' )
-			&& ( $agent_job['stage_key'] ?? '' ) === $current_stage
-			&& ( $agent_job['to_status'] ?? '' ) === $to_status
-		) {
-			$held_agent_job = $agent_job;
+		$held_outcome   = '';
+		if ( is_array( $agent_job ) && ( $agent_job['stage_key'] ?? '' ) === $current_stage ) {
+			$job_status = (string) ( $agent_job['status'] ?? '' );
+
+			if ( 'warnings_pending' === $job_status ) {
+				if ( $acknowledge_warnings && ( $agent_job['to_status'] ?? '' ) === $to_status ) {
+					$held_agent_job = $agent_job;
+					$held_outcome   = (string) ( $agent_job['outcome'] ?? '' );
+				}
+			} elseif ( 'failed' === $job_status ) {
+				$held_route = $status_manager->get_agent_held_route( $post_id );
+				if ( null !== $held_route && $held_route['to_status'] === $to_status ) {
+					$held_agent_job = $agent_job;
+					$held_outcome   = $held_route['outcome'];
+				}
+			}
 		}
 
 		$result = $status_manager->transition( $post_id, $to_status, $options );
@@ -712,8 +722,8 @@ class WorkflowController extends WP_REST_Controller {
 				\VIPWorkflows\Workflow\StageAgentRunner::LAST_RUN_META,
 				array(
 					'stage_key'   => (string) $held_agent_job['stage_key'],
-					'outcome'     => (string) $held_agent_job['outcome'],
-					'to'          => (string) $held_agent_job['to_status'],
+					'outcome'     => $held_outcome,
+					'to'          => (string) $to_status,
 					'finished_at' => current_time( 'mysql' ),
 				)
 			);
@@ -771,6 +781,12 @@ class WorkflowController extends WP_REST_Controller {
 	 * would honor it, and the failed state without it falls back to the stage's
 	 * routed transitions (which the payload's `transitions` then carries).
 	 *
+	 * A run stopped on a publication hold carries `held` — the stage its move
+	 * goes to and the outcome that chose it — so the editor can say which of the
+	 * offered transitions the agent was stopped on
+	 * (StatusManager::get_agent_held_route()). The held comment is not served:
+	 * the server keeps it for the move itself.
+	 *
 	 * @param  int    $post_id Post ID.
 	 * @param  string $stage   Current stage key.
 	 * @return array|null
@@ -816,6 +832,17 @@ class WorkflowController extends WP_REST_Controller {
 				$state['revert_to'] = array(
 					'key'   => $revert_stage,
 					'label' => (string) ( $revert_config['label'] ?? $revert_stage ),
+				);
+			}
+
+			$held_route = $status_manager->get_agent_held_route( $post_id );
+			if ( null !== $held_route ) {
+				$held_config = $sequence ? $sequence->get_status( $held_route['to_status'] ) : null;
+
+				$state['held'] = array(
+					'to'      => $held_route['to_status'],
+					'label'   => (string) ( $held_config['label'] ?? $held_route['to_status'] ),
+					'outcome' => $held_route['outcome'],
 				);
 			}
 		}
