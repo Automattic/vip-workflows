@@ -115,6 +115,7 @@ function setCoreEditor( patch ) {
 
 const createErrorNotice = jest.fn( () => ( { type: 'NOOP' } ) );
 const createInfoNotice = jest.fn( () => ( { type: 'NOOP' } ) );
+const removeNotice = jest.fn( () => ( { type: 'NOOP' } ) );
 
 register(
 	createReduxStore( 'core/notices', {
@@ -123,7 +124,7 @@ register(
 			createSuccessNotice: () => ( { type: 'NOOP' } ),
 			createErrorNotice,
 			createInfoNotice,
-			removeNotice: () => ( { type: 'NOOP' } ),
+			removeNotice,
 		},
 	} )
 );
@@ -305,6 +306,7 @@ describe( 'WorkflowHeaderAction', () => {
 		savePost.mockClear();
 		createErrorNotice.mockClear();
 		createInfoNotice.mockClear();
+		removeNotice.mockClear();
 		speak.mockClear();
 		setCoreEditor( CORE_EDITOR );
 		document.body.classList.remove( REPLACES_PUBLISH_CLASS );
@@ -1810,6 +1812,92 @@ describe( 'WorkflowHeaderAction', () => {
 		} finally {
 			jest.useRealTimers();
 		}
+	} );
+
+	/**
+	 * A stage agent that sends a post back leaves its reason as the move's
+	 * comment, which only the history shows. The post otherwise looks as it
+	 * did, so the next person to open it is told why it is where it is, in an
+	 * editor notice that needs no panel open.
+	 */
+	describe( 'the note a stage agent left with its move', () => {
+		const AGENT_NOTE = {
+			ability_id: 'workflow-agent-copy-edit/copy-edit',
+			label: 'Copy edit',
+			outcome: 'fail',
+			from_label: 'Copy desk',
+			comment:
+				'The edit was larger than a copy edit: it changed 19% of the words (limit 15%).',
+			created_at: '2026-12-03 12:00:00',
+		};
+		const NOTICE_ID = 'vip-workflows-agent-note';
+
+		it( 'tells the person why the agent moved the post here', async () => {
+			await renderHeader( statusResponse( { agent_note: AGENT_NOTE } ) );
+
+			await waitFor( () =>
+				expect( createInfoNotice ).toHaveBeenCalledWith(
+					'Copy edit moved this post here: The edit was larger than a copy edit: it changed 19% of the words (limit 15%).',
+					expect.objectContaining( {
+						id: NOTICE_ID,
+						isDismissible: true,
+					} )
+				)
+			);
+		} );
+
+		it( 'names no agent it cannot name', async () => {
+			await renderHeader(
+				statusResponse( {
+					agent_note: { ...AGENT_NOTE, label: '' },
+				} )
+			);
+
+			await waitFor( () =>
+				expect( createInfoNotice ).toHaveBeenCalledWith(
+					'An AI agent moved this post here: The edit was larger than a copy edit: it changed 19% of the words (limit 15%).',
+					expect.objectContaining( { id: NOTICE_ID } )
+				)
+			);
+		} );
+
+		it( 'says it once, however often the status is read', async () => {
+			await renderHeader( statusResponse( { agent_note: AGENT_NOTE } ) );
+			await waitFor( () =>
+				expect( createInfoNotice ).toHaveBeenCalledTimes( 1 )
+			);
+
+			await act( async () => {
+				dispatch( STORE_NAME ).receiveWorkflowStatus(
+					statusResponse( { agent_note: { ...AGENT_NOTE } } )
+				);
+			} );
+
+			expect( createInfoNotice ).toHaveBeenCalledTimes( 1 );
+		} );
+
+		it( 'takes the notice down once the post has moved on', async () => {
+			await renderHeader( statusResponse( { agent_note: AGENT_NOTE } ) );
+			await waitFor( () =>
+				expect( createInfoNotice ).toHaveBeenCalledTimes( 1 )
+			);
+			removeNotice.mockClear();
+
+			await act( async () => {
+				dispatch( STORE_NAME ).receiveWorkflowStatus(
+					statusResponse( { agent_note: null } )
+				);
+			} );
+
+			expect( removeNotice ).toHaveBeenCalledWith( NOTICE_ID );
+		} );
+
+		it( 'says nothing when there is no note', async () => {
+			await renderHeader( statusResponse( { agent_note: null } ) );
+			await act( async () => {} );
+
+			expect( createInfoNotice ).not.toHaveBeenCalled();
+		} );
 	} );
 
 	/**
