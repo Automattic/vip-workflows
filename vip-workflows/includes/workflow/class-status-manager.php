@@ -1194,9 +1194,16 @@ class StatusManager {
 			// What this write replaces, read past this request's caches: a
 			// winner may have written its status during the checks above, and
 			// a lost swap must put back that status, not the one cached when
-			// this transition started. Used only for that put-back, and null
-			// when the read failed, which leaves nothing to put back.
+			// this transition started. Used only for that put-back, so a
+			// failed read writes nothing: the put-back would be impossible.
 			$status_before_write = $this->read_status_before_first_write( $post_id );
+			if ( null === $status_before_write ) {
+				return new \WP_Error(
+					'transition_read_failed',
+					__( 'The post status could not be read. The post was not moved.', 'vip-workflows' ),
+					array( 'status' => 500 )
+				);
+			}
 
 			$committed = $this->commit_post_status( $post_id, $to_region );
 			if ( is_wp_error( $committed ) ) {
@@ -1376,16 +1383,16 @@ class StatusManager {
 	 * older title and content.
 	 *
 	 * @param  int $post_id Post ID.
-	 * @return string|null The stored post status, or null when the query failed or found no post (logged).
+	 * @return string|null The stored post status, '' when the post is gone, or null when the query failed (logged).
 	 */
 	private function read_status_before_first_write( int $post_id ): ?string {
 		global $wpdb;
 
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- read past the object cache and leave it alone; see read_stage_before_first_write().
 		$status = $wpdb->get_var( $wpdb->prepare( "SELECT post_status FROM {$wpdb->posts} WHERE ID = %d", $post_id ) );
-		if ( null === $status || '' !== $wpdb->last_error ) {
+		if ( '' !== $wpdb->last_error ) {
 			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
-			error_log( sprintf( '[VIP Workflows] Post %d: could not read the post status before a status write: %s', $post_id, '' !== $wpdb->last_error ? $wpdb->last_error : 'no post row' ) );
+			error_log( sprintf( '[VIP Workflows] Post %d: could not read the post status before a status write: %s', $post_id, $wpdb->last_error ) );
 			return null;
 		}
 
@@ -1485,19 +1492,17 @@ class StatusManager {
 	 *   is in another region): it is put back to exactly what the post held
 	 *   just before this move's write, read from the database (not to the
 	 *   source region: core may have coerced the original, e.g. `publish` →
-	 *   `future`, and the region would not reproduce that). When that read
-	 *   failed there is nothing to put back, and the status stays, logged as
-	 *   loudly as a failed put-back.
+	 *   `future`, and the region would not reproduce that).
 	 *
 	 * None of these reads and writes are atomic: a write landing between the
 	 * read before this move's write and the write itself, or between the abort's
 	 * check and its put-back, can still be overwritten.
 	 *
-	 * @param  int                                              $post_id        Post ID.
-	 * @param  Sequence                                         $sequence       The post's sequence.
-	 * @param  string                                           $expected_stage Stage this transition validated against.
-	 * @param  string                                           $to_status      Stage it was trying to reach.
-	 * @param  array{previous: ?string, committed: string}|null $status_write  The status write that already landed, or null when there was none: `previous` is the post's status read just before it (null when that read failed), `committed` is what it committed.
+	 * @param  int                                             $post_id        Post ID.
+	 * @param  Sequence                                        $sequence       The post's sequence.
+	 * @param  string                                          $expected_stage Stage this transition validated against.
+	 * @param  string                                          $to_status      Stage it was trying to reach.
+	 * @param  array{previous: string, committed: string}|null $status_write   The status write that already landed, or null when there was none: `previous` is the post's status read just before it, `committed` is what it committed.
 	 * @return \WP_Error
 	 */
 	private function abort_lost_transition( int $post_id, Sequence $sequence, string $expected_stage, string $to_status, ?array $status_write ): \WP_Error {
@@ -1518,21 +1523,6 @@ class StatusManager {
 						$to_status,
 						$status_now,
 						$kept_by
-					)
-				);
-			} elseif ( null === $previous_status ) {
-				// The status read before this move's write failed, so what to
-				// put back is unknown. Writing an empty status would store
-				// core's default, so the post keeps the committed one instead.
-				// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
-				error_log(
-					sprintf(
-						'[VIP Workflows] Post %d: transition "%s" -> "%s" was abandoned (stage is now "%s"), and its post_status "%s" could not be put back because the status before it could not be read. The post is left with a committed status that its stage does not match.',
-						$post_id,
-						$expected_stage,
-						$to_status,
-						$actual_stage,
-						$status_now
 					)
 				);
 			} else {

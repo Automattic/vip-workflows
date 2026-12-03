@@ -1011,11 +1011,10 @@ class StatusManagerTest extends TestCase
     }
 
     /**
-     * When the status read before a crossing's write fails, a lost swap has no
-     * status to put back, so it leaves the committed one rather than writing
-     * an empty status.
+     * A crossing whose status read before its write fails as a query writes
+     * nothing either: it could not put that status back if it lost its race.
      */
-    public function test_lost_crossing_whose_status_read_failed_puts_nothing_back(): void
+    public function test_crossing_whose_status_read_fails_writes_nothing(): void
     {
         $post = $this->create_mock_post(
             array(
@@ -1025,28 +1024,43 @@ class StatusManagerTest extends TestCase
         );
         $this->stub_transition_context( $post, 'review' );
         Functions\when( 'current_user_can' )->justReturn( true );
+        Functions\when( 'get_post_status' )->justReturn( 'draft' );
         $this->fail_pre_write_read( 'status-read' );
 
-        $writes = array();
-        Functions\when( 'wp_update_post' )->alias(
-            function ( $data ) use ( &$writes ) {
-                $writes[] = $data['post_status'];
-                return $data['ID'];
-            }
-        );
-        Functions\when( 'get_post_status' )->alias(
-            function () use ( &$writes ) {
-                return array() === $writes ? 'draft' : 'publish';
-            }
-        );
-        // The stage write fails with no other writer: the stage stays at review.
-        Functions\when( 'update_post_meta' )->justReturn( false );
+        Functions\expect( 'wp_update_post' )->never();
+        Functions\expect( 'update_post_meta' )->never();
 
         $result = $this->status_manager->transition( 1, 'published' );
 
         $this->assertInstanceOf( \WP_Error::class, $result );
-        $this->assertSame( 'transition_write_failed', $result->get_error_code() );
-        $this->assertSame( array( 'publish' ), $writes, 'Only the crossing wrote a status; nothing was put back.' );
+        $this->assertSame( 'transition_read_failed', $result->get_error_code() );
+        $this->assertSame( 500, $result->get_error_data()['status'] );
+    }
+
+    /**
+     * A post whose row is gone when the status is read is not a failed read:
+     * the crossing goes on, and core's refusal of the write is what it returns.
+     */
+    public function test_crossing_on_a_post_deleted_mid_move_returns_cores_error(): void
+    {
+        global $wpdb;
+
+        $post = $this->create_mock_post(
+            array(
+                'ID'          => 1,
+                'post_status' => 'draft',
+            )
+        );
+        $this->stub_transition_context( $post, 'review' );
+        Functions\when( 'current_user_can' )->justReturn( true );
+        Functions\when( 'get_post_status' )->justReturn( 'draft' );
+        $wpdb->shouldReceive( 'get_var' )->with( Mockery::pattern( '/^status-read:\d+$/' ) )->andReturn( null );
+
+        $invalid = new \WP_Error( 'invalid_post', 'Invalid post ID.' );
+        Functions\when( 'wp_update_post' )->justReturn( $invalid );
+        Functions\expect( 'update_post_meta' )->never();
+
+        $this->assertSame( $invalid, $this->status_manager->transition( 1, 'published' ) );
     }
 
     /**

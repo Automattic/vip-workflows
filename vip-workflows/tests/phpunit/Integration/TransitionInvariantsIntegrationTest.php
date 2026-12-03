@@ -423,34 +423,22 @@ class TransitionInvariantsIntegrationTest extends TestCase
 	}
 
 	/**
-	 * When the status read before a crossing's write fails, a failed stage
-	 * write has no status to put back. The committed status stays, rather than
-	 * an empty status, which core would store as `draft`.
+	 * A crossing whose status read before its write fails writes nothing
+	 * either: it could not put that status back if it lost its race.
 	 */
-	public function test_a_failed_stage_write_after_a_failed_status_read_leaves_the_committed_status(): void
+	public function test_a_crossing_whose_status_read_fails_writes_nothing(): void
 	{
 		$post_id = $this->make_post( 'review', 'pending' );
 
-		$refuse = static function ( $check, $object_id, $meta_key, $meta_value ) use ( $post_id ) {
-			if ( (int) $object_id === $post_id && StatusManager::STAGE_META_KEY === $meta_key && 'live' === $meta_value ) {
-				return false;
-			}
-			return $check;
-		};
-		add_filter( 'update_post_metadata', $refuse, 10, 4 );
-
-		try {
-			$result = $this->with_failing_read(
-				'/^SELECT post_status FROM \S+ WHERE ID = ' . $post_id . '$/',
-				static fn() => ( new StatusManager() )->transition( $post_id, 'live' )
-			);
-		} finally {
-			remove_filter( 'update_post_metadata', $refuse, 10 );
-		}
+		$result = $this->with_failing_read(
+			'/^SELECT post_status FROM \S+ WHERE ID = ' . $post_id . '$/',
+			static fn() => ( new StatusManager() )->transition( $post_id, 'live' )
+		);
 
 		$this->assertInstanceOf( 'WP_Error', $result );
-		$this->assertSame( 'transition_write_failed', $result->get_error_code() );
-		$this->assertSame( array( 'review', 'publish' ), $this->stored_state( $post_id ) );
+		$this->assertSame( 'transition_read_failed', $result->get_error_code() );
+		$this->assertSame( 500, $result->get_error_data()['status'] );
+		$this->assertSame( array( 'review', 'pending' ), $this->stored_state( $post_id ) );
 	}
 
 	/**
