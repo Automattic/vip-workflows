@@ -441,6 +441,43 @@ describe( 'WorkflowHeaderAction', () => {
 	 * transition — but the header must not vanish: the stage's one way out,
 	 * back where the post came from, takes the main half.
 	 */
+	/**
+	 * A held answer is not a status payload. The server never holds a
+	 * transition without warnings today, but if it ever did there would be
+	 * nothing to ask and nothing to adopt: the flow re-reads the post, as it
+	 * already does for a Go back held the same way.
+	 */
+	it( 'does not take a held answer with no warnings as the post’s status', async () => {
+		await renderHeader( statusResponse(), () =>
+			Promise.resolve( { warnings_pending: true, soft_warnings: [] } )
+		);
+		await screen.findByRole( 'button', { name: 'Send to Review' } );
+
+		const statusReads = () =>
+			apiFetch.mock.calls.filter(
+				( [ { path, method } ] ) =>
+					path === STATUS_PATH && 'POST' !== method
+			).length;
+		const readsBefore = statusReads();
+
+		await pressSendToReview();
+
+		await waitFor( () => expect( transitionPosts() ).toHaveLength( 1 ) );
+		// The post is read again, and no question is asked.
+		await waitFor( () =>
+			expect( statusReads() ).toBeGreaterThan( readsBefore )
+		);
+		expect( screen.queryByRole( 'dialog' ) ).not.toBeInTheDocument();
+
+		// The editor still shows what the server last said about the post:
+		// the move is offered again, and the button is no longer busy.
+		const button = await screen.findByRole( 'button', {
+			name: 'Send to Review',
+		} );
+		expect( button ).toBeEnabled();
+		expect( button ).not.toHaveClass( 'is-busy' );
+	} );
+
 	it( 'offers Go back when the stage agent failed', async () => {
 		const failed = statusResponse( {
 			transitions: [],
