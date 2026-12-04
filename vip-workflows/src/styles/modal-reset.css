@@ -17,7 +17,7 @@
  * the bare `p` (0,0,1) that reaches a portaled modal. `:where()` around the tags
  * keeps their contribution at zero, so each component's own layered styles still
  * win over this reset. `revert-layer` then hands typography back to
- * `@layer wp-ui-components`, and the margin is zeroed because the surrounding
+ * `@layer wp-ui.components`, and the margin is zeroed because the surrounding
  * Stack owns spacing.
  *
  * `.description` is excluded for the same reason as the canvas reset: it is a
@@ -32,7 +32,7 @@
 /* wpds-allow R6 -- the modal's portal root is the only stable handle for a reset that has to sit outside our own markup; this hands styling back to the DS rather than overriding it */
 .components-modal__content
 	:where( p, h1, h2, h3, h4, h5, h6 ):where( :not( .description ) ) {
-	font: revert-layer; /* wpds-allow R5 -- not raw type styling; reverts to the DS @layer wp-ui-components value over wp-admin globals */
+	font: revert-layer; /* wpds-allow R5 -- not raw type styling; reverts to the DS @layer wp-ui.components value over wp-admin globals */
 	margin: 0; /* wpds-allow R2,R3 -- not spacing between siblings; strips the margin wp-admin injects onto a margin-free DS component, and zero needs no token */
 }
 
