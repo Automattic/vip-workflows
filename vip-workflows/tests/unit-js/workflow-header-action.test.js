@@ -304,11 +304,9 @@ const TOOLTIP_DEPRECATION =
 
 describe( 'WorkflowHeaderAction', () => {
 	// The header action puts its main button in `Tooltip` from
-	// `@wordpress/components`. WordPress 7.3 deprecates that component for the
-	// one in `@wordpress/ui`, and the plugin's version of that package does not
-	// have a `Tooltip` yet. The package warns one time in a file, in the first
-	// test that renders the button, so each test accepts the warning if it
-	// came.
+	// `@wordpress/components`, which WordPress 7.3 deprecates for the one in
+	// `@wordpress/ui`. The package warns one time in a file, in the first test
+	// that renders the button, so each test accepts the warning if it came.
 	afterEach( () => {
 		console.warn.mock.calls
 			.filter( ( [ message ] ) => message === TOOLTIP_DEPRECATION )
