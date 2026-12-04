@@ -202,15 +202,15 @@ once. Define it a single time in the shared admin stylesheet and reuse.
 ## wp-admin ↔ WPDS cascade-layer conflicts (why DS styles get overridden)
 
 **Symptom.** A `@wordpress/ui` component renders correctly and injects its CSS —
-you can see the rule in DevTools under `@layer wp-ui-components` — yet a plain
+you can see the rule in DevTools under `@layer wp-ui.components` — yet a plain
 wp-admin selector wins anyway. Classic case: `<Text variant="body-sm">` rendered
 as a `<p>` gets its typography clobbered by `common.css`'s `p {}`; a heading
 loses to `.wrap h1`. Raising specificity does **nothing**.
 
-**Root cause — layers, not specificity.** `@wordpress/ui` declares
-`@layer wp-ui-utilities, wp-ui-components, wp-ui-compositions, wp-ui-overrides;`
+**Root cause — layers, not specificity.** `@wordpress/ui` declares one layer,
+`wp-ui`, with four layers inside it (`utilities, components, compositions, overrides`),
 and styles its components *inside* those layers (`Text`'s `.body-sm` sets `font-*`
-in `@layer wp-ui-components`). wp-admin's `common.css` is **unlayered**. In the
+in `wp-ui.components`). wp-admin's `common.css` is **unlayered**. In the
 cascade, an **unlayered *normal* declaration beats *any* layered one regardless of
 specificity** — layer origin outranks specificity. So the DS's specific, hashed
 selector still loses to a bare `p {}`. You can't out-specify it; you have to win
@@ -224,7 +224,7 @@ An **unlayered**, canvas-scoped rule that (a) out-specifies wp-admin's globals a
 ```css
 .wrap:has( .vip-workflows-admin-page )
 	:where( p, h1, h2, h3, h4, h5, h6 ):where( :not( .description ) ) {
-	font: revert-layer; /* defer to @layer wp-ui-components */
+	font: revert-layer; /* defer to @layer wp-ui.components */
 	margin: 0;          /* DS is margin-free; Stack owns spacing */
 }
 ```
@@ -237,7 +237,7 @@ Each decision is load-bearing:
 - **`revert-layer`, not a hardcoded token.** DS classes are hashed CSS-module
   names — no stable hook to target — so you can't re-declare the DS value; you
   *defer* to it. `revert-layer` rolls the property back to the previous layer's
-  value (`wp-ui-components`), keeping the DS `variant` the single source of truth.
+  value (`wp-ui.components`), keeping the DS `variant` the single source of truth.
 - **`:where()` around the tags keeps element weight at 0.** The rule stays exactly
   (0,2,0), so each component's own layered styles — and explicit per-instance
   overrides (e.g. the `__title` rule below it) — still win over the reset. It

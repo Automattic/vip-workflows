@@ -101,4 +101,35 @@ describe( 'CheckResultsModal', () => {
 			within( screen.getByRole( 'dialog' ) ).queryByText( STALE_COPY )
 		).not.toBeInTheDocument();
 	} );
+
+	it( 'marks a passed check and a failed check with an icon each', () => {
+		renderModal( {
+			result: {
+				summary: 'Style check',
+				output: {
+					issues: [
+						{
+							rule: 'headline-length',
+							status: 'passed',
+							message: 'The headline is short enough.',
+						},
+						{
+							rule: 'alt-text',
+							status: 'failed',
+							message: 'One image has no alt text.',
+						},
+					],
+				},
+			},
+		} );
+
+		const rows = screen
+			.getByRole( 'dialog' )
+			.querySelectorAll( '.vip-workflows-results-modal__issue' );
+
+		expect( rows ).toHaveLength( 2 );
+		rows.forEach( ( row ) =>
+			expect( row.querySelector( 'svg' ) ).not.toBeNull()
+		);
+	} );
 } );
