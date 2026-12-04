@@ -15,7 +15,7 @@
  * unit pins the toggle primitive; e2e pins the coupled flows.
  */
 
-import { render, screen, fireEvent } from './helpers/render-wp-component';
+import { act, render, screen, fireEvent } from './helpers/render-wp-component';
 
 import { CheckModePill } from '../../src/admin/components/SchemaSettings';
 
@@ -23,9 +23,22 @@ afterEach( () => {
 	jest.clearAllMocks();
 } );
 
+/**
+ * Render the pill and let the radio group settle.
+ *
+ * The radio group sets its active option in an update that comes after the
+ * first render. React reports an update that a test does not wait for.
+ *
+ * @param {Object} props Props for the pill.
+ */
+async function renderPill( props ) {
+	render( <CheckModePill onChange={ jest.fn() } { ...props } /> );
+	await act( async () => {} );
+}
+
 describe( 'CheckModePill', () => {
-	it( 'renders both modes as radio options in a labeled radiogroup', () => {
-		render( <CheckModePill value="soft" onChange={ jest.fn() } /> );
+	it( 'renders both modes as radio options in a labeled radiogroup', async () => {
+		await renderPill( { value: 'soft' } );
 
 		expect(
 			screen.getByRole( 'radiogroup', {
@@ -35,8 +48,8 @@ describe( 'CheckModePill', () => {
 		expect( screen.getAllByRole( 'radio' ) ).toHaveLength( 2 );
 	} );
 
-	it( 'reflects the "soft" selection in aria-checked', () => {
-		render( <CheckModePill value="soft" onChange={ jest.fn() } /> );
+	it( 'reflects the "soft" selection in aria-checked', async () => {
+		await renderPill( { value: 'soft' } );
 
 		expect(
 			screen.getByRole( 'radio', { name: /soft/i } )
@@ -46,8 +59,8 @@ describe( 'CheckModePill', () => {
 		).toHaveAttribute( 'aria-checked', 'false' );
 	} );
 
-	it( 'reflects the "hard" selection in aria-checked', () => {
-		render( <CheckModePill value="hard" onChange={ jest.fn() } /> );
+	it( 'reflects the "hard" selection in aria-checked', async () => {
+		await renderPill( { value: 'hard' } );
 
 		expect(
 			screen.getByRole( 'radio', { name: /hard/i } )
@@ -57,21 +70,19 @@ describe( 'CheckModePill', () => {
 		).toHaveAttribute( 'aria-checked', 'false' );
 	} );
 
-	it( 'disables both options when the pill is disabled', () => {
+	it( 'disables both options when the pill is disabled', async () => {
 		// `disabled` has to reach the options: passing it to the group would
 		// land it on the Ariakit radio-group <div>, where it does nothing.
-		render(
-			<CheckModePill value="soft" onChange={ jest.fn() } disabled />
-		);
+		await renderPill( { value: 'soft', disabled: true } );
 
 		for ( const option of screen.getAllByRole( 'radio' ) ) {
 			expect( option ).toBeDisabled();
 		}
 	} );
 
-	it( 'calls onChange with the clicked mode', () => {
+	it( 'calls onChange with the clicked mode', async () => {
 		const onChange = jest.fn();
-		render( <CheckModePill value="soft" onChange={ onChange } /> );
+		await renderPill( { value: 'soft', onChange } );
 
 		fireEvent.click( screen.getByRole( 'radio', { name: /hard/i } ) );
 		expect( onChange ).toHaveBeenCalledWith( 'hard' );
