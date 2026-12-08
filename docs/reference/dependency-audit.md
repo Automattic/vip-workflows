@@ -33,6 +33,16 @@ Each override lifts a dev or build tool's transitive dependency to a patched rel
 | `vip-workflows` | `glob@^13.0.0` → ^14.0.4 | glob advisory | Jest 30 (`jest-config`, `jest-runtime`, `@jest/reporters`) | As above |
 | `workflow-tool-checklist` | `uuid@^9.0.0` → ^11.1.1 | uuid advisory | `@wordpress/components` 32 | Build output byte-identical |
 
+## Reviewing Dependabot pull requests
+
+Dependabot opens security updates only (`.github/dependabot.yml`). Its `cooldown` option applies to version updates and not to security updates, so a person applies the hold. Before you merge one of its pull requests:
+
+- **Hold a new release.** Do not merge a version that was published less than 7 days ago. Write on the pull request the date after which it can merge. `npm view <package> "time[<version>]"` gives the date of publication.
+- **Check the publisher.** The version must have the same npm publisher as the version before it: `npm view <package>@<version> _npmUser`.
+- **Check the provenance.** If the version before it has a provenance statement, this version must have one too: `npm view <package>@<version> dist.attestations.provenance --json`. No output means there is none.
+- **Read the lockfile change.** Each changed entry must resolve to `registry.npmjs.org`, and no changed package can add a script that runs at install time.
+- **Close a pull request that moves a `@wordpress/*` package to a new major.** Dependabot does this when an advisory is on a transitive package and the fix is only in a newer major of its `@wordpress/*` parent. It does not bring the other `@wordpress/*` packages with it, so `npm ci` fails. No `ignore` rule stops this pull request. Do the upgrade by hand as its own change, or add the advisory to the accepted advisories above.
+
 ## Checking
 
 From each of the repository root, `vip-workflows/` and `workflow-tool-checklist/`:
