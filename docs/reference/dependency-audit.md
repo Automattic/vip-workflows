@@ -6,14 +6,9 @@ Owner: VIP Workflows maintainers.
 
 ## Accepted advisories
 
-Both ship in the core plugin's built JavaScript, through `@wordpress/*` packages that `@wordpress/scripts` bundles rather than loads from WordPress core. Neither can be fixed without changing shipped code, so neither is fixed inside a toolchain change. In `workflow-tool-checklist`, `deepmerge` is only a build and test dependency and does not ship.
+None.
 
-| Package | Advisory | Packages | How it arrives | Why it is not reachable | Review again when |
-| --- | --- | --- | --- | --- | --- |
-| `deepmerge` 4.3.1 | [GHSA-gcqx-w48m-w2h4](https://github.com/advisories/GHSA-gcqx-w48m-w2h4) (low): `mergeObject()` lets a `__proto__` key set the prototype of the returned object | `vip-workflows` (shipped), `workflow-tool-checklist` (build only) | `@wordpress/dataviews` pins it exactly and is bundled by design | The bundled call sites are DataForm's panel modal and form-validity hook, which merge the signed-in user's own form state in their browser. The plugin renders `DataViews` only, never DataForm. No fixed `deepmerge` release exists. | `@wordpress/dataviews` is updated, or `deepmerge` publishes a fix |
-| `uuid` 9.0.1 | [GHSA-w5hq-g745-h8pq](https://github.com/advisories/GHSA-w5hq-g745-h8pq) (moderate): missing buffer bounds check in v3, v5 and v6 when a `buf` argument is passed | `vip-workflows` | Requested by `@wordpress/components` 32 (`^9.0.1`); overriding it changes the built JS | The bundle contains only `uuid`'s v4 function, and it is not called with a buffer | `@wordpress/components` is updated to a release on `uuid` 11.1.1 or later |
-
-`workflow-tool-checklist` overrides `uuid` (below) because it does not bundle it, so the override leaves its build output unchanged.
+When an advisory is accepted, add a row for it here: the package and version, the advisory, the packages it is in, how it arrives, why it is not reachable, and when to review it again.
 
 ## Overrides
 
@@ -31,7 +26,6 @@ Each override lifts a dev or build tool's transitive dependency to a patched rel
 | `vip-workflows`, `workflow-tool-checklist` | `minimatch@^10.0.0` → ^11.0.7 | minimatch ReDoS advisory | ESLint config loading, typescript-eslint | Lint covers the same files with the same findings |
 | `vip-workflows`, `workflow-tool-checklist` | `glob@^10.0.0` → ^14.0.4 | glob advisory | Jest coverage, typescript-eslint | Jest runs the same suites; coverage still works |
 | `vip-workflows` | `glob@^13.0.0` → ^14.0.4 | glob advisory | Jest 30 (`jest-config`, `jest-runtime`, `@jest/reporters`) | As above |
-| `workflow-tool-checklist` | `uuid@^9.0.0` → ^11.1.1 | uuid advisory | `@wordpress/components` 32 | Build output byte-identical |
 
 ## Reviewing Dependabot pull requests
 
