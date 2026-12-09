@@ -567,4 +567,15 @@ class NotificationQueueIntegrationTest extends TestCase {
 		$this->assertSame( $fired, did_action( 'vip_workflows_status_transition' ), 'The stage-change event did not fire.' );
 		$this->assertSame( array(), $this->pending_jobs() );
 	}
+
+	public function test_a_transition_queues_nothing_for_an_email_channel_with_no_saved_settings(): void {
+		$email = Plugin::get_instance()->get_module( 'notifications' )->get_channel( 'email' );
+		$this->assertNotNull( $email );
+		$this->assertSame( array(), $email->get_settings() );
+
+		$this->seed( 'email' );
+		$this->assertTrue( ( new StatusManager() )->transition( $this->post_id, 'copy_desk' ) );
+
+		$this->assertSame( array(), $this->pending_jobs() );
+	}
 }

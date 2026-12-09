@@ -416,6 +416,19 @@ export function useNotificationSettings() {
 			...prev,
 			[ channelId ]: response.settings,
 		} ) );
+
+		// A save can set a channel up, or leave it with nobody to notify. The
+		// card reads `configured` for its "Setup needed" badge and its test
+		// action, so take the saved answer rather than wait for a reload.
+		if ( 'boolean' === typeof response.configured ) {
+			setChannels( ( prev ) =>
+				prev.map( ( channel ) =>
+					channel.id === channelId
+						? { ...channel, configured: response.configured }
+						: channel
+				)
+			);
+		}
 	};
 
 	/**
@@ -937,7 +950,7 @@ function ChannelCard( {
  * @param {Function} props.onChange  Called with ( key, value ) when a field changes.
  * @return {JSX.Element} The channel-specific settings fields.
  */
-function ChannelSettings( { channel, channelId, settings, onChange } ) {
+export function ChannelSettings( { channel, channelId, settings, onChange } ) {
 	// Allow plugins to provide their own settings component (full React UI).
 	const PluginComponent = applyFilters(
 		'vipWorkflows.channelSettingsComponent',
@@ -1019,7 +1032,7 @@ function ChannelSettings( { channel, channelId, settings, onChange } ) {
 				<Stack direction="column" gap="sm">
 					<CheckboxControl
 						label={ __( 'Notify post author', 'vip-workflows' ) }
-						checked={ settings.notify_author ?? true }
+						checked={ settings.notify_author ?? false }
 						onChange={ ( value ) =>
 							onChange( 'notify_author', value )
 						}
@@ -1027,7 +1040,7 @@ function ChannelSettings( { channel, channelId, settings, onChange } ) {
 					/>
 					<CheckboxControl
 						label={ __( 'Notify administrators', 'vip-workflows' ) }
-						checked={ settings.notify_admins ?? true }
+						checked={ settings.notify_admins ?? false }
 						onChange={ ( value ) =>
 							onChange( 'notify_admins', value )
 						}
