@@ -11,6 +11,24 @@
 # lockfile out of sync and npm ci failing. Grouping the @wordpress/* packages
 # keeps them moving together, and the catch-all group folds the rest of a
 # directory's security fixes into one PR instead of one per package.
+#
+# The ignore rule keeps a version update from moving a @wordpress/* package to
+# a new major. Such a move needs the package's peers, the test setup and a
+# check of the shipped screens, so a person does it as its own change.
+#
+# The rule does not reach security updates, so today it changes nothing:
+#
+# - Dependabot reads `update-types` for version updates only, and version
+#   updates are off here. The rule starts to work if the limit below is raised.
+# - A `versions` range does apply to a security update, but only when the
+#   advisory is on the named package.
+# - No ignore rule covers the case that has broken lockfiles in this repo: the
+#   advisory is on a transitive package, and Dependabot moves the @wordpress/*
+#   parent to a new major to reach the fix. Close that pull request and do the
+#   upgrade by hand.
+#
+# docs/reference/dependency-audit.md has the review rule for these pull
+# requests, under "Reviewing Dependabot pull requests".
 version: 2
 updates:
   - package-ecosystem: npm
@@ -21,6 +39,10 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 0
+    ignore:
+      - dependency-name: "@wordpress/*"
+        update-types:
+          - "version-update:semver-major"
     groups:
       wordpress-packages:
         applies-to: security-updates
