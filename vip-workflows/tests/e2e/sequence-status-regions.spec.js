@@ -684,7 +684,7 @@ test.describe( 'VIP Workflows — sequence status regions', () => {
 			.getByRole( 'menuitem', { name: 'Make this a final stage' } )
 			.click();
 		await expect( finalDialog ).toContainText(
-			'Posts here leave the active workflow and won’t appear on the Kanban board or in My Queue.'
+			'Posts in this stage are no longer active in the workflow.'
 		);
 		await finalDialog.getByRole( 'button', { name: 'Cancel' } ).click();
 		await expect( finalDialog ).toHaveCount( 0 );
@@ -718,7 +718,26 @@ test.describe( 'VIP Workflows — sequence status regions', () => {
 		await review.click( { button: 'right' } );
 		await page.getByRole( 'menuitem', { name: 'Delete stage' } ).click();
 		await expect( deleteDialog ).toContainText( 'This can’t be undone.' );
-		await deleteDialog.getByRole( 'button', { name: 'Cancel' } ).click();
+
+		// A key pressed on the dialog's button answers the dialog. It is not a
+		// gesture on the selected stage behind it, so Cancel still means that
+		// nothing changed.
+		const cancel = deleteDialog.getByRole( 'button', { name: 'Cancel' } );
+		await cancel.focus();
+		await page.keyboard.press( 'Backspace' );
+		await expect( deleteDialog ).toBeVisible();
+		await cancel.click();
+		await expect( deleteDialog ).toHaveCount( 0 );
+		await expect( review ).toHaveCount( 1 );
+
+		// The keyboard's delete is the same action, so it asks the same
+		// question.
+		await review.click();
+		await review.press( 'Backspace' );
+		await expect( deleteDialog ).toBeVisible();
+		await expect( review ).toHaveCount( 1 );
+		await cancel.click();
+		await expect( deleteDialog ).toHaveCount( 0 );
 		await expect( review ).toHaveCount( 1 );
 
 		await review.click( { button: 'right' } );

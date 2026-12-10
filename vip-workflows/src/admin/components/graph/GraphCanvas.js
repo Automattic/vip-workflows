@@ -91,6 +91,7 @@ import { rotateLeft, plus, trash } from '@wordpress/icons';
 import { __, _n, sprintf } from '@wordpress/i18n';
 import { recordTracksEvent } from '../../../common/tracks';
 import { useConfirm } from '../../../common/use-confirm';
+import { confirmDeleteStage } from './confirm-delete-stage';
 import StageNode from './StageNode';
 import TerminalNode from './TerminalNode';
 import RegionNode from './RegionNode';
@@ -1635,9 +1636,48 @@ function Flow( {
 	// Two of the stage menu's items change routing in one click, on a menu
 	// where a slip is easy, in an editor with no undo: making a stage final
 	// takes its posts out of the active workflow, and deleting one removes it.
-	// Each asks first. Only from this menu — the inspector's own Delete button
-	// and the keyboard are deliberate gestures on a selected stage.
+	// Each asks first. Deleting asks the same question whichever way it is
+	// done: the keyboard's delete goes through `beforeKeyboardDelete` below,
+	// and the editor asks for the stage's panel and the Stages list.
 	const [ confirm, confirmDialog ] = useConfirm();
+
+	// The keyboard's delete. React Flow calls this with what the key is about
+	// to remove, and removes it only if this resolves true.
+	//
+	// A key pressed while a confirmation is open answers that question; it is
+	// never a gesture on the canvas behind it. React Flow listens on `document`
+	// and skips inputs but not buttons, so without this Backspace on a dialog's
+	// Cancel deletes the selected stage, and Cancel no longer means that
+	// nothing changed. That holds for this canvas's own dialogs and for any
+	// the editor opened.
+	//
+	// A stage asks first, with the floors its menu item keeps: a sequence needs
+	// one stage, and posts need theirs. Transitions alone go without asking.
+	const beforeKeyboardDelete = useCallback(
+		async ( { nodes: doomed } ) => {
+			const focused = viewportRef.current?.ownerDocument.activeElement;
+			if (
+				confirmDialog ||
+				focused?.closest( '[role="dialog"], [role="alertdialog"]' )
+			) {
+				return false;
+			}
+			const doomedStages = doomed.filter(
+				( node ) => node.type === NODE_TYPE
+			);
+			if ( ! doomedStages.length ) {
+				return true;
+			}
+			if (
+				stages.length <= 1 ||
+				doomedStages.some( ( node ) => stagePostCount( node.id ) > 0 )
+			) {
+				return false;
+			}
+			return confirmDeleteStage( confirm );
+		},
+		[ confirm, confirmDialog, stagePostCount, stages.length ]
+	);
 
 	const openMenuAt = useCallback(
 		( event, target ) => {
@@ -1788,7 +1828,7 @@ function Flow( {
 								onSelect: async () => {
 									const confirmed = await confirm(
 										__(
-											'Posts here leave the active workflow and won’t appear on the Kanban board or in My Queue.',
+											'Posts in this stage are no longer active in the workflow.',
 											'vip-workflows'
 										),
 										{
@@ -1838,15 +1878,7 @@ function Flow( {
 				// somewhere for content to be, and posts need their stage.
 				disabled: stages.length <= 1 || postCount > 0,
 				onSelect: async () => {
-					const confirmed = await confirm(
-						__( 'This can’t be undone.', 'vip-workflows' ),
-						{
-							title: __( 'Delete this stage?', 'vip-workflows' ),
-							confirmLabel: __( 'Delete', 'vip-workflows' ),
-							isDestructive: true,
-						}
-					);
-					if ( confirmed ) {
+					if ( await confirmDeleteStage( confirm ) ) {
 						onDeleteNode( stage.key );
 					}
 				},
@@ -2019,6 +2051,7 @@ function Flow( {
 				onNodeContextMenu={ openNodeMenu }
 				onEdgeContextMenu={ openEdgeMenu }
 				onMove={ closeMenu }
+				onBeforeDelete={ beforeKeyboardDelete }
 				onNodesDelete={ ( deleted ) =>
 					deleted.forEach( ( n ) => onDeleteNode( n.id ) )
 				}
