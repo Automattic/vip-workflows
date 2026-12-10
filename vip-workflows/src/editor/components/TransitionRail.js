@@ -292,7 +292,8 @@ export function TransitionRail( {
 	// A failure whose exits are withheld (the server released nothing because
 	// the panel's Go back action is the way out) keeps the routed outcomes on
 	// screen, disabled. Only when the failure DID release transitions (no
-	// resolvable origin) does the rail render them as live buttons below.
+	// resolvable origin, or a move held at the publish boundary) does the rail
+	// render them as live buttons below.
 	const holdFailedOutcomes =
 		! showAgent && Boolean( agentFailed ) && ! transitions?.length;
 	const isEnd =
