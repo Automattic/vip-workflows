@@ -87,6 +87,8 @@ Regular cleanups, each run by hand and producing one PR with one commit per chan
 - **Docs cleanup:** `docs/maintenance/docs-cleanup.md`. About monthly, and after a large feature lands. It removes duplicates, fixes contradictions and drops claims that are no longer true, checked against the code on `main`. `node tools/docs-check/docs-check.mjs` counts the docs, reports broken links, and checks that `docs/SPEC.md` stays at no more than one line per 90 lines of plugin code.
 - **End-to-end test prune:** the precedent the docs cleanup copies is #181, which cut duplicate and always-skipped Playwright tests and listed what still covers each one.
 
+Dependabot pull requests are not merged on a green build alone. `docs/reference/dependency-audit.md` has the review rule: hold a version for 7 days after its publication, check its publisher and provenance, and close a pull request that moves a `@wordpress/*` package to a new major.
+
 ## Architecture
 
 - Work items are WordPress posts. Domain objects use custom post types; relationship-heavy data uses dedicated tables.
