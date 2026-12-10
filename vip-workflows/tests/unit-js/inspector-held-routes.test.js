@@ -58,31 +58,25 @@ function renderInspector(
 	};
 }
 
+const HELD_NOTICE =
+	'AI stages cannot publish content, please reroute or allow AI stage publishing in sequence settings.';
+
 describe( 'Inspector held publication routes', () => {
 	it( 'updates the selected pass route when publication is enabled', () => {
 		const panel = renderInspector();
 		expect( panel.getByText( 'On pass · Disabled' ) ).toBeInTheDocument();
-		expect(
-			panel.getByText(
-				/publishes, which is prevented by Sequence settings/
-			)
-		).toHaveTextContent(
-			'publishes, which is prevented by Sequence settings, please reroute.'
-		);
+		expect( panel.getByText( HELD_NOTICE ) ).toBeInTheDocument();
 
 		// Imported truthy strings must not waive the runtime's strict opt-in.
 		panel.setPublish( 'true' );
 		expect( panel.getByText( 'On pass · Disabled' ) ).toBeInTheDocument();
 		panel.setPublish( true );
 		expect( panel.getByText( 'On pass' ) ).toBeInTheDocument();
-		expect(
-			panel.queryByText(
-				/publishes, which is prevented by Sequence settings/
-			)
-		).not.toBeInTheDocument();
+		expect( panel.queryByText( HELD_NOTICE ) ).not.toBeInTheDocument();
 	} );
 
-	it( 'warns about failed runs when pass shares the held destination', () => {
+	// One sentence on every route: it names no stage and no outcome.
+	it( 'says the same thing when fail shares the held destination', () => {
 		const panel = renderInspector( {
 			pass: 'published',
 			fail: 'published',
@@ -90,13 +84,7 @@ describe( 'Inspector held publication routes', () => {
 		expect(
 			panel.getByText( 'On pass, On fail · Disabled' )
 		).toBeInTheDocument();
-		const warning = panel.getByText(
-			/publishes, which is prevented by Sequence settings/
-		);
-		expect( warning ).toHaveTextContent( 'would publish failed runs too' );
-		expect( warning ).toHaveTextContent(
-			'please reroute. Allowing it would publish failed runs too.'
-		);
+		expect( panel.getByText( HELD_NOTICE ) ).toBeInTheDocument();
 	} );
 
 	it( 'updates the selected stage’s route status with the same setting', () => {

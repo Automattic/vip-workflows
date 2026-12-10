@@ -1369,20 +1369,21 @@ export function outcomesRoutedTo( stage, targetKey ) {
 }
 
 /**
- * Whether turning on `allow_agent_publish` is advice worth giving for a held
- * route to a target.
+ * What the editor says about an agent route into a publishing stage that the
+ * sequence has not allowed.
  *
- * Only when a pass verdict alone leads there. With fail or error routed there
- * too, the setting would publish failed and errored runs — the cheap way around
- * the boundary.
+ * One sentence, the same on the stage's warning and on the transition's panel,
+ * whichever outcome is routed there. It names no stage and no outcome: a stage
+ * name filled in can make the sentence hard to read, and an outcome key is not
+ * a word the author sees anywhere else.
  *
- * @param {Object} stage     The AI stage.
- * @param {string} targetKey The held destination.
- * @return {boolean} True when the setting is a safe fix to suggest.
+ * @return {string} The notice.
  */
-export function publishSettingFixesRoute( stage, targetKey ) {
-	const outcomes = outcomesRoutedTo( stage, targetKey );
-	return outcomes.length === 1 && outcomes[ 0 ] === 'pass';
+export function agentPublishHeldNotice() {
+	return __(
+		'AI stages cannot publish content, please reroute or allow AI stage publishing in sequence settings.',
+		'vip-workflows'
+	);
 }
 
 /**
@@ -2687,18 +2688,9 @@ export function validateSequence( {
 			// server stores it, and turning the setting on revives it. But a run
 			// that takes it stops in place and waits for a person to make the
 			// move, so say so here rather than on the first post that waits.
-			for ( const outcome of held ) {
-				addWarning(
-					stage.key,
-					sprintf(
-						/* translators: %s: agent outcome key (pass, fail or error). */
-						__(
-							'Sequence settings do not allow AI stages to publish, please route the %s outcome to another stage.',
-							'vip-workflows'
-						),
-						outcome
-					)
-				);
+			// Said once for the stage, however many of its outcomes are held.
+			if ( held.length > 0 ) {
+				addWarning( stage.key, agentPublishHeldNotice() );
 			}
 		}
 

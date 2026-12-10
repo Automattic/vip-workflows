@@ -71,6 +71,7 @@ import InspectorFieldList, {
 import {
 	agentOutcomeLabel,
 	agentOutcomeNames,
+	agentPublishHeldNotice,
 	derivedTransitionLabel,
 	newAssignmentKey,
 } from './graph-model';
@@ -159,7 +160,6 @@ export default function TransitionInspector( {
 	saveBlocker = null,
 	disabled = false,
 	publishHeld = false,
-	suggestAgentPublish = false,
 	availableRoles,
 	availableTools,
 	toolsLoaded = false,
@@ -355,26 +355,11 @@ export default function TransitionInspector( {
 				) }
 				{ /* A route into a publishing stage is disabled unless the
 				     sequence opts in — a different cause, and fix, from an
-				     unrouted leftover, so it gets its own sentence. */ }
+				     unrouted leftover, so it gets its own sentence: the one
+				     the stage's warning carries. */ }
 				{ publishHeld && (
 					<Notice status="warning" isDismissible={ false }>
-						{ suggestAgentPublish
-							? sprintf(
-									/* translators: %s: destination stage name. */
-									__(
-										'%s publishes, which is prevented by Sequence settings, please reroute.',
-										'vip-workflows'
-									),
-									targetLabel
-								)
-							: sprintf(
-									/* translators: %s: destination stage name. */
-									__(
-										'%s publishes, which is prevented by Sequence settings, please reroute. Allowing it would publish failed runs too.',
-										'vip-workflows'
-									),
-									targetLabel
-								) }
+						{ agentPublishHeldNotice() }
 					</Notice>
 				) }
 				{ /* Two of the agent's outcomes leading to one destination are
