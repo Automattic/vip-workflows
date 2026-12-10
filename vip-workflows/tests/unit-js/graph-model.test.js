@@ -746,7 +746,7 @@ describe( 'validateSequence and agent routes with nowhere to land', () => {
 		} );
 
 		const message =
-			'The agent’s “On pass” route points to a stage that doesn’t exist (gone). Set it to Not routed.';
+			'The agent’s “On pass” route points to a stage that doesn’t exist. Set it to Not routed.';
 
 		expect( result.valid ).toBe( false );
 		expect( result.errors ).toContainEqual( {
@@ -1516,14 +1516,15 @@ describe( 'dangling transitions', () => {
 		expect( review.data.transitionCount ).toBe( 1 );
 	} );
 
-	it( 'warns, naming the transition and the missing target', () => {
+	it( 'warns, naming the transition and not the missing stage’s key', () => {
 		const { warnings } = validateSequence( {
 			name: 'Flow',
 			stages: withDangling(),
 		} );
-		const message = ( warnings.review || [] ).join( ' ' );
-		expect( message ).toContain( 'Schedule' );
-		expect( message ).toContain( 'ghost' );
+		// The stage is gone, so its key is not a name the author knows.
+		expect( warnings.review ).toEqual( [
+			'The “Schedule” transition points to a stage that doesn’t exist. Reconnect or remove it.',
+		] );
 	} );
 
 	it( 'names an unlabelled transition by the label its button carries', () => {
@@ -2572,26 +2573,31 @@ describe( 'validateSequence for AI stages', () => {
 		expect( result.warnings.review || [] ).toEqual( [] );
 	} );
 
-	it( 'warns about a route to a stage that no longer exists', () => {
+	it( 'blocks Save on an error route to a stage that no longer exists', () => {
 		const result = validateSequence( {
 			name: 'Flow',
 			stages: agentStages( { error: 'gone' } ),
 		} );
-		expect( ( result.warnings.review || [] ).join( ' ' ) ).toContain(
-			'gone'
+		const blocker = ( result.blockers.review || [] ).join( ' ' );
+		expect( result.valid ).toBe( false );
+		expect( blocker ).toContain(
+			'“On error” route points to a stage that doesn’t exist.'
 		);
+		// The stage is gone, so its key is not a name the author knows.
+		expect( blocker ).not.toContain( 'gone' );
 	} );
 
-	it( 'warns about a route with no transition to travel on', () => {
+	it( 'blocks Save on an error route with no transition to travel on', () => {
 		// draft exists, but review has no transition to it.
 		const result = validateSequence( {
 			name: 'Flow',
 			stages: agentStages( { error: 'draft' } ),
 		} );
-		const warning = ( result.warnings.review || [] ).join( ' ' );
-		expect( warning ).toContain( 'no transition to travel on' );
+		const blocker = ( result.blockers.review || [] ).join( ' ' );
+		expect( result.valid ).toBe( false );
+		expect( blocker ).toContain( 'no transition to travel on' );
 		// Named the way the Route menu lists it, so it can be picked there.
-		expect( warning ).toContain( '(Draft)' );
+		expect( blocker ).toContain( '(Draft)' );
 	} );
 
 	it( 'fixes a route with no transition the way its warning says: clear it, then route it again', () => {

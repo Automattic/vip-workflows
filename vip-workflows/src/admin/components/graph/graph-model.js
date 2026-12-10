@@ -2703,13 +2703,12 @@ export function validateSequence( {
 				if ( ! keys.has( target ) ) {
 					addBlocker(
 						sprintf(
-							/* translators: 1: agent outcome label, 2: missing target stage key */
+							/* translators: %s: agent outcome label */
 							__(
-								'The agent’s “%1$s” route points to a stage that doesn’t exist (%2$s). Set it to Not routed.',
+								'The agent’s “%s” route points to a stage that doesn’t exist. Set it to Not routed.',
 								'vip-workflows'
 							),
-							agentOutcomeLabel( outcome ),
-							target
+							agentOutcomeLabel( outcome )
 						),
 						nodeTarget( stage.key )
 					);
@@ -2754,21 +2753,21 @@ export function validateSequence( {
 			}
 		}
 
-		// Dangling transition target — names the transition and the missing
-		// stage so the warning is actionable (the edge isn't drawn, so this is
-		// the only place it surfaces).
+		// Dangling transition target — names the transition so the warning is
+		// actionable (the edge isn't drawn, so this is the only place it
+		// surfaces). The missing stage's key is left out: the stage is gone, so
+		// its key is not a name the author sees anywhere else.
 		( stage.transitions || [] ).forEach( ( t ) => {
 			if ( ! keys.has( t.to ) ) {
 				addWarning(
 					stage.key,
 					sprintf(
-						/* translators: 1: transition button label, 2: missing target stage key */
+						/* translators: %s: transition button label */
 						__(
-							'The “%1$s” transition points to a stage that doesn’t exist (%2$s). Reconnect or remove it.',
+							'The “%s” transition points to a stage that doesn’t exist. Reconnect or remove it.',
 							'vip-workflows'
 						),
-						transitionLabel( t, stageLabel( stages, t.to ) ),
-						t.to
+						transitionLabel( t, stageLabel( stages, t.to ) )
 					)
 				);
 			}
