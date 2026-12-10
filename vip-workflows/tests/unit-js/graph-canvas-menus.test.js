@@ -194,7 +194,11 @@ async function renderCanvas( {
 	const addableRegions = REGION_ORDER.filter(
 		( region ) => ! regions.includes( region )
 	);
-	const canvas = ( counts, selectedNodeKey = null ) => (
+	const canvas = (
+		counts,
+		selectedNodeKey = null,
+		selectedEdgeId = null
+	) => (
 		<GraphCanvas
 			stages={ stages }
 			isPhase={ isPhase }
@@ -202,7 +206,7 @@ async function renderCanvas( {
 			regions={ regions }
 			addableRegions={ addableRegions }
 			selectedNodeKey={ selectedNodeKey }
-			selectedEdgeId={ null }
+			selectedEdgeId={ selectedEdgeId }
 			selectedRegion={ null }
 			requiredTransitions={ required }
 			isValidConnection={ () => true }
@@ -222,8 +226,8 @@ async function renderCanvas( {
 	await settle();
 	// New counts with the same stages, as a save's response delivers them:
 	// nothing structural changes, so the canvas keeps its cached layout.
-	const recount = async ( counts, selectedNodeKey ) => {
-		view.rerender( canvas( counts, selectedNodeKey ) );
+	const recount = async ( counts, selectedNodeKey, selectedEdgeId ) => {
+		view.rerender( canvas( counts, selectedNodeKey, selectedEdgeId ) );
 		await settle();
 	};
 	return { ...spies, container, recount };
@@ -267,6 +271,14 @@ async function choose( menu, name ) {
 	await settle();
 }
 
+// Press a button in the confirmation a menu item opened.
+async function answer( name ) {
+	fireEvent.click(
+		within( screen.getByRole( 'dialog' ) ).getByRole( 'button', { name } )
+	);
+	await settle();
+}
+
 describe( 'Stage context menu', () => {
 	it( 'selects the stage and offers its settings', async () => {
 		const { container, onSelectNode } = await renderCanvas();
@@ -292,14 +304,46 @@ describe( 'Stage context menu', () => {
 		expect( screen.queryByRole( 'menu' ) ).toBeNull();
 	} );
 
-	it( 'makes the stage final and keeps it selected', async () => {
+	// Making a stage final takes its posts out of the active workflow, in one
+	// click, on a menu where a slip is easy and nothing undoes it. So it asks.
+	it( 'asks before making the stage final, and says what that does', async () => {
+		const { container, onConnectTransition } = await renderCanvas();
+
+		const menu = await openContextMenu( stageCard( container, 'writing' ) );
+		await choose( menu, 'Make this a final stage' );
+
+		const dialog = screen.getByRole( 'dialog', {
+			name: 'Make final stage?',
+		} );
+		expect(
+			within( dialog ).getByText(
+				'Posts in this stage are no longer active in the workflow.'
+			)
+		).toBeInTheDocument();
+		expect( onConnectTransition ).not.toHaveBeenCalled();
+	} );
+
+	it( 'leaves the stage as it was when making it final is cancelled', async () => {
+		const { container, onConnectTransition } = await renderCanvas();
+
+		const menu = await openContextMenu( stageCard( container, 'writing' ) );
+		await choose( menu, 'Make this a final stage' );
+		await answer( 'Cancel' );
+
+		expect( screen.queryByRole( 'dialog' ) ).toBeNull();
+		expect( onConnectTransition ).not.toHaveBeenCalled();
+	} );
+
+	it( 'makes the stage final and keeps it selected once confirmed', async () => {
 		const { container, onConnectTransition, onSelectNode } =
 			await renderCanvas();
 
 		const menu = await openContextMenu( stageCard( container, 'writing' ) );
 		onSelectNode.mockClear();
 		await choose( menu, 'Make this a final stage' );
+		await answer( 'Make final' );
 
+		expect( screen.queryByRole( 'dialog' ) ).toBeNull();
 		expect( onConnectTransition ).toHaveBeenCalledWith(
 			'writing',
 			END_ID,
@@ -321,6 +365,8 @@ describe( 'Stage context menu', () => {
 		onSelectNode.mockClear();
 		await choose( menu, 'Not a final stage' );
 
+		// The way back asks nothing: it only restores routing.
+		expect( screen.queryByRole( 'dialog' ) ).toBeNull();
 		expect( onDeleteEdge ).toHaveBeenCalledWith( 'publish', END_ID, null );
 		expect( onSelectNode ).toHaveBeenCalledWith( 'publish' );
 		expect( onSelectNode.mock.invocationCallOrder[ 0 ] ).toBeGreaterThan(
@@ -337,12 +383,40 @@ describe( 'Stage context menu', () => {
 		expect( itemNames( menu ) ).toContain( 'Delete stage' );
 	} );
 
-	it( 'deletes the stage', async () => {
+	it( 'asks before deleting the stage', async () => {
 		const { container, onDeleteNode } = await renderCanvas();
 
 		const menu = await openContextMenu( stageCard( container, 'writing' ) );
 		await choose( menu, 'Delete stage' );
 
+		const dialog = screen.getByRole( 'dialog', {
+			name: 'Delete this stage?',
+		} );
+		expect(
+			within( dialog ).getByText( 'This can’t be undone.' )
+		).toBeInTheDocument();
+		expect( onDeleteNode ).not.toHaveBeenCalled();
+	} );
+
+	it( 'keeps the stage when the delete is cancelled', async () => {
+		const { container, onDeleteNode } = await renderCanvas();
+
+		const menu = await openContextMenu( stageCard( container, 'writing' ) );
+		await choose( menu, 'Delete stage' );
+		await answer( 'Cancel' );
+
+		expect( screen.queryByRole( 'dialog' ) ).toBeNull();
+		expect( onDeleteNode ).not.toHaveBeenCalled();
+	} );
+
+	it( 'deletes the stage once confirmed', async () => {
+		const { container, onDeleteNode } = await renderCanvas();
+
+		const menu = await openContextMenu( stageCard( container, 'writing' ) );
+		await choose( menu, 'Delete stage' );
+		await answer( 'Delete' );
+
+		expect( screen.queryByRole( 'dialog' ) ).toBeNull();
 		expect( onDeleteNode ).toHaveBeenCalledWith( 'writing' );
 	} );
 
@@ -361,29 +435,186 @@ describe( 'Stage context menu', () => {
 		expect( onDeleteNode ).not.toHaveBeenCalled();
 	} );
 
-	describe( 'keyboard delete after the counts change', () => {
-		// The control: with no posts, Backspace on the selected stage deletes
-		// it, so the next test's silence isn't the harness doing nothing.
-		it( 'deletes an empty selected stage', async () => {
+	// The keyboard's delete is the menu's Delete stage by another gesture, so
+	// it asks the same question and keeps the same floors.
+	describe( 'keyboard delete', () => {
+		// Press and let go, as a keyboard does. React Flow acts on the press,
+		// and needs the release before it will act on the next one.
+		const pressBackspace = async ( target = document.body ) => {
+			fireEvent.keyDown( target, { key: 'Backspace' } );
+			await settle();
+			fireEvent.keyUp( target, { key: 'Backspace' } );
+			await settle();
+		};
+
+		it( 'asks before deleting the selected stage', async () => {
+			const { onDeleteNode, onDeleteEdge, recount } =
+				await renderCanvas();
+			await recount( {}, 'writing' );
+
+			await pressBackspace();
+
+			expect(
+				screen.getByRole( 'dialog', { name: 'Delete this stage?' } )
+			).toBeInTheDocument();
+			expect( onDeleteNode ).not.toHaveBeenCalled();
+			expect( onDeleteEdge ).not.toHaveBeenCalled();
+		} );
+
+		it( 'keeps the stage, and its transitions, when the delete is cancelled', async () => {
+			const { onDeleteNode, onDeleteEdge, recount } =
+				await renderCanvas();
+			await recount( {}, 'writing' );
+
+			await pressBackspace();
+			await answer( 'Cancel' );
+
+			expect( screen.queryByRole( 'dialog' ) ).toBeNull();
+			expect( onDeleteNode ).not.toHaveBeenCalled();
+			expect( onDeleteEdge ).not.toHaveBeenCalled();
+		} );
+
+		it( 'deletes the stage once confirmed', async () => {
 			const { onDeleteNode, recount } = await renderCanvas();
 			await recount( {}, 'writing' );
 
-			fireEvent.keyDown( document.body, { key: 'Backspace' } );
-			await settle();
+			await pressBackspace();
+			await answer( 'Delete' );
 
+			expect( screen.queryByRole( 'dialog' ) ).toBeNull();
 			expect( onDeleteNode ).toHaveBeenCalledWith( 'writing' );
 		} );
 
-		it( 'leaves a stage that gained posts, and its transitions, alone', async () => {
+		it( 'leaves a stage that gained posts, and its transitions, alone, and does not ask', async () => {
 			const { onDeleteNode, onDeleteEdge, recount } =
 				await renderCanvas();
 			await recount( { writing: 2 }, 'writing' );
 
-			fireEvent.keyDown( document.body, { key: 'Backspace' } );
-			await settle();
+			await pressBackspace();
 
+			expect( screen.queryByRole( 'dialog' ) ).toBeNull();
 			expect( onDeleteNode ).not.toHaveBeenCalled();
 			expect( onDeleteEdge ).not.toHaveBeenCalled();
+		} );
+
+		it( 'does not ask about the last stage', async () => {
+			const { onDeleteNode, recount } = await renderCanvas( {
+				stages: [
+					{
+						key: 'draft',
+						label: 'Draft',
+						status: 'draft',
+						region_entry: true,
+						is_terminal: true,
+						transitions: [],
+					},
+				],
+			} );
+			await recount( {}, 'draft' );
+
+			await pressBackspace();
+
+			expect( screen.queryByRole( 'dialog' ) ).toBeNull();
+			expect( onDeleteNode ).not.toHaveBeenCalled();
+		} );
+
+		it( 'removes a selected transition without asking', async () => {
+			const { onDeleteNode, onDeleteEdge, recount } =
+				await renderCanvas();
+			await recount( {}, null, edgeId( 'draft', 'writing' ) );
+
+			await pressBackspace();
+
+			expect( screen.queryByRole( 'dialog' ) ).toBeNull();
+			expect( onDeleteEdge ).toHaveBeenCalledWith(
+				'draft',
+				'writing',
+				null
+			);
+			expect( onDeleteNode ).not.toHaveBeenCalled();
+		} );
+
+		// React Flow listens on `document` and skips inputs but not buttons. A
+		// key pressed on a dialog's button answers the dialog; the stage
+		// behind it is not the key's to delete, or Cancel would no longer mean
+		// that nothing changed.
+		it.each( [
+			[ 'Delete this stage?', 'Delete stage', 'on its Cancel button' ],
+			[ 'Delete this stage?', 'Delete stage', 'outside it' ],
+			[
+				'Make final stage?',
+				'Make this a final stage',
+				'on its Cancel button',
+			],
+			[ 'Make final stage?', 'Make this a final stage', 'outside it' ],
+		] )(
+			'does nothing while "%s" is open (%s: key pressed %s)',
+			async ( title, item, where ) => {
+				const { container, onDeleteNode, onDeleteEdge, recount } =
+					await renderCanvas();
+				await recount( {}, 'writing' );
+
+				const menu = await openContextMenu(
+					stageCard( container, 'writing' )
+				);
+				await choose( menu, item );
+				const dialog = screen.getByRole( 'dialog', { name: title } );
+				const cancel = within( dialog ).getByRole( 'button', {
+					name: 'Cancel',
+				} );
+
+				// Outside it: focus has not reached the dialog, or has left it,
+				// so the open question alone is why the key does nothing.
+				const outside = 'outside it' === where;
+				const doc = container.ownerDocument;
+				if ( outside ) {
+					doc.activeElement?.blur();
+				} else {
+					cancel.focus();
+				}
+				expect( dialog.contains( doc.activeElement ) ).toBe(
+					! outside
+				);
+
+				await pressBackspace( outside ? doc.body : cancel );
+
+				// The same question is still the one on screen, unanswered.
+				expect( screen.getAllByRole( 'dialog' ) ).toEqual( [ dialog ] );
+				expect( screen.getByRole( 'dialog', { name: title } ) ).toBe(
+					dialog
+				);
+				expect( onDeleteNode ).not.toHaveBeenCalled();
+				expect( onDeleteEdge ).not.toHaveBeenCalled();
+
+				await answer( 'Cancel' );
+				expect( onDeleteNode ).not.toHaveBeenCalled();
+			}
+		);
+
+		// The editor has dialogs of its own, which this canvas knows nothing
+		// about: a key pressed inside one is not a gesture on the canvas.
+		it( 'does nothing while focus is in a dialog the canvas does not own', async () => {
+			const { onDeleteNode, onDeleteEdge, recount } =
+				await renderCanvas();
+			await recount( {}, 'writing' );
+
+			const other = document.createElement( 'div' );
+			other.setAttribute( 'role', 'dialog' );
+			other.setAttribute( 'aria-label', 'Delete sequence' );
+			const button = document.createElement( 'button' );
+			button.textContent = 'Cancel';
+			other.append( button );
+			document.body.append( other );
+			try {
+				button.focus();
+				await pressBackspace( button );
+
+				expect( screen.getAllByRole( 'dialog' ) ).toEqual( [ other ] );
+				expect( onDeleteNode ).not.toHaveBeenCalled();
+				expect( onDeleteEdge ).not.toHaveBeenCalled();
+			} finally {
+				other.remove();
+			}
 		} );
 	} );
 

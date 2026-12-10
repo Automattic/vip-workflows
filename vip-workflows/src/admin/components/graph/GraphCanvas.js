@@ -90,6 +90,8 @@ import { Icon, VisuallyHidden } from '@wordpress/ui';
 import { rotateLeft, plus, trash } from '@wordpress/icons';
 import { __, _n, sprintf } from '@wordpress/i18n';
 import { recordTracksEvent } from '../../../common/tracks';
+import { useConfirm } from '../../../common/use-confirm';
+import { confirmDeleteStage } from './confirm-delete-stage';
 import StageNode from './StageNode';
 import TerminalNode from './TerminalNode';
 import RegionNode from './RegionNode';
@@ -1631,6 +1633,52 @@ function Flow( {
 	const [ menu, setMenu ] = useState( null );
 	const closeMenu = useCallback( () => setMenu( null ), [] );
 
+	// Two of the stage menu's items change routing in one click, on a menu
+	// where a slip is easy, in an editor with no undo: making a stage final
+	// takes its posts out of the active workflow, and deleting one removes it.
+	// Each asks first. Deleting asks the same question whichever way it is
+	// done: the keyboard's delete goes through `beforeKeyboardDelete` below,
+	// and the editor asks for the stage's panel and the Stages list.
+	const [ confirm, confirmDialog ] = useConfirm();
+
+	// The keyboard's delete. React Flow calls this with what the key is about
+	// to remove, and removes it only if this resolves true.
+	//
+	// A key pressed while a confirmation is open answers that question; it is
+	// never a gesture on the canvas behind it. React Flow listens on `document`
+	// and skips inputs but not buttons, so without this Backspace on a dialog's
+	// Cancel deletes the selected stage, and Cancel no longer means that
+	// nothing changed. That holds for this canvas's own dialogs and for any
+	// the editor opened.
+	//
+	// A stage asks first, with the floors its menu item keeps: a sequence needs
+	// one stage, and posts need theirs. Transitions alone go without asking.
+	const beforeKeyboardDelete = useCallback(
+		async ( { nodes: doomed } ) => {
+			const focused = viewportRef.current?.ownerDocument.activeElement;
+			if (
+				confirmDialog ||
+				focused?.closest( '[role="dialog"], [role="alertdialog"]' )
+			) {
+				return false;
+			}
+			const doomedStages = doomed.filter(
+				( node ) => node.type === NODE_TYPE
+			);
+			if ( ! doomedStages.length ) {
+				return true;
+			}
+			if (
+				stages.length <= 1 ||
+				doomedStages.some( ( node ) => stagePostCount( node.id ) > 0 )
+			) {
+				return false;
+			}
+			return confirmDeleteStage( confirm );
+		},
+		[ confirm, confirmDialog, stagePostCount, stages.length ]
+	);
+
 	const openMenuAt = useCallback(
 		( event, target ) => {
 			event.preventDefault();
@@ -1777,7 +1825,26 @@ function Flow( {
 									'Make this a final stage',
 									'vip-workflows'
 								),
-								onSelect: () => {
+								onSelect: async () => {
+									const confirmed = await confirm(
+										__(
+											'Posts in this stage are no longer active in the workflow.',
+											'vip-workflows'
+										),
+										{
+											title: __(
+												'Make final stage?',
+												'vip-workflows'
+											),
+											confirmLabel: __(
+												'Make final',
+												'vip-workflows'
+											),
+										}
+									);
+									if ( ! confirmed ) {
+										return;
+									}
 									onConnectTransition(
 										stage.key,
 										END_ID,
@@ -1810,7 +1877,11 @@ function Flow( {
 				// The same floors the inspector's delete keeps: a sequence needs
 				// somewhere for content to be, and posts need their stage.
 				disabled: stages.length <= 1 || postCount > 0,
-				onSelect: () => onDeleteNode( stage.key ),
+				onSelect: async () => {
+					if ( await confirmDeleteStage( confirm ) ) {
+						onDeleteNode( stage.key );
+					}
+				},
 			} );
 
 			return { label, items };
@@ -1904,6 +1975,7 @@ function Flow( {
 		onDeleteNode,
 		onSelectNode,
 		stagePostCount,
+		confirm,
 	] );
 
 	return (
@@ -1979,6 +2051,7 @@ function Flow( {
 				onNodeContextMenu={ openNodeMenu }
 				onEdgeContextMenu={ openEdgeMenu }
 				onMove={ closeMenu }
+				onBeforeDelete={ beforeKeyboardDelete }
 				onNodesDelete={ ( deleted ) =>
 					deleted.forEach( ( n ) => onDeleteNode( n.id ) )
 				}
@@ -2074,6 +2147,7 @@ function Flow( {
 					onClose={ closeMenu }
 				/>
 			) }
+			{ confirmDialog }
 		</div>
 	);
 }
