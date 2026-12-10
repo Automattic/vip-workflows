@@ -142,6 +142,31 @@ describe( 'WorkflowPanel on a move held at the publish boundary', () => {
 		).not.toBeInTheDocument();
 	} );
 
+	// The held move is in everyone's payload; the transitions are filtered for
+	// the reader. Someone the Publish move's role rule leaves out sees no
+	// marked move, so the title must not read as if they were the person.
+	it( 'says the move needs a person with permission to someone who cannot make it', async () => {
+		const status = heldStatus();
+		await renderPanel( {
+			...status,
+			transitions: status.transitions.filter(
+				( transition ) => 'live' !== transition.to
+			),
+		} );
+
+		expect(
+			screen.getByText(
+				'The AI agent’s move needs a person with permission.'
+			)
+		).toBeInTheDocument();
+		expect(
+			screen.queryByText( 'The AI agent’s move needs a person.' )
+		).not.toBeInTheDocument();
+		expect(
+			screen.queryByRole( 'button', { name: 'Publish' } )
+		).not.toBeInTheDocument();
+	} );
+
 	it( 'offers the held move, marked, beside the stage’s other route', async () => {
 		await renderPanel( heldStatus() );
 

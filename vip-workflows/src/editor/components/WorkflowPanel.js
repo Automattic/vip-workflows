@@ -417,6 +417,13 @@ export function WorkflowPanel() {
 	// neither leads.
 	const agentHeld = agentFailed ? agentJob.held || null : null;
 
+	// The held move is in everyone's payload, but the transitions are the
+	// reader's own. Someone the move's role rule leaves out has no button for
+	// it, and "needs a person" alone would read as if they were that person.
+	const canMakeHeldMove =
+		Boolean( agentHeld ) &&
+		transitions.some( ( transition ) => transition.to === agentHeld.to );
+
 	return (
 		<Stack
 			ref={ panelRef }
@@ -499,15 +506,23 @@ export function WorkflowPanel() {
 						render={ <p /> }
 						className="vip-workflows-panel__agent-failed-title"
 					>
-						{ agentHeld
-							? __(
-									'The AI agent’s move needs a person.',
-									'vip-workflows'
-								)
-							: __(
-									'The AI agent could not finish.',
-									'vip-workflows'
-								) }
+						{ agentHeld &&
+							canMakeHeldMove &&
+							__(
+								'The AI agent’s move needs a person.',
+								'vip-workflows'
+							) }
+						{ agentHeld &&
+							! canMakeHeldMove &&
+							__(
+								'The AI agent’s move needs a person with permission.',
+								'vip-workflows'
+							) }
+						{ ! agentHeld &&
+							__(
+								'The AI agent could not finish.',
+								'vip-workflows'
+							) }
 					</Text>
 					{ agentJob?.error && (
 						<Text
