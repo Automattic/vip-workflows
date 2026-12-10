@@ -299,7 +299,23 @@ async function agentFinishesUnderEdits() {
 	} );
 }
 
+const TOOLTIP_DEPRECATION =
+	'wp.components.Tooltip is deprecated since version 7.3 and will be removed in version 7.5. Please use Tooltip from @wordpress/ui instead.';
+
 describe( 'WorkflowHeaderAction', () => {
+	// The header action puts its main button in `Tooltip` from
+	// `@wordpress/components`, which WordPress 7.3 deprecates for the one in
+	// `@wordpress/ui`. The package warns one time in a file, in the first test
+	// that renders the button, so each test accepts the warning if it came.
+	afterEach( () => {
+		console.warn.mock.calls
+			.filter( ( [ message ] ) => message === TOOLTIP_DEPRECATION )
+			.forEach( () =>
+				// eslint-disable-next-line jest/no-standalone-expect -- the hook accepts the warning for the test that got it
+				expect( console ).toHaveWarnedWith( TOOLTIP_DEPRECATION )
+			);
+	} );
+
 	beforeEach( () => {
 		apiFetch.mockReset();
 		savePost.mockClear();

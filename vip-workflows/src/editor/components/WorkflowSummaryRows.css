@@ -19,7 +19,7 @@
    divider's colour here, and `margin: 1.5em 0`, which would put ~20px of its
    own on each side on top of the spacing above. The spacing is this group's,
    so that margin is cleared; the selector out-specifies core's (0,1,1). */
-/* wpds-allow R6 -- Divider's margin props cannot beat core's sidebar hr rule, which overrides its margins. */
+/* wpds-allow R6 -- core's sidebar hr rule puts a margin on this `hr`; only a more specific rule can clear it. */
 .vip-workflows-summary-rows > .vip-workflows-summary-rows__divider {
 	/* wpds-allow R3 -- clears core's own hr margin; the spacing itself is the parent Stack's gap and the group's padding. */
 	margin: 0;
