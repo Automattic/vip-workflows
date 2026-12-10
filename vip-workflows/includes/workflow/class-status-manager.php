@@ -1156,6 +1156,19 @@ class StatusManager {
 		// go-live it made.
 		$previous_status = (string) get_post_status( $post );
 
+		// A crossing's status read can already show a concurrent crossing's
+		// write: that request has written the status of this move's target
+		// region and not yet swapped the stage. Only one of the two wins the
+		// stage swap, and the loser reports nothing, so the winner reports the
+		// move from its source stage's region. Otherwise a winner that read the
+		// other request's `publish` would report publish → publish, and the
+		// go-live would go unsent.
+		// Scheduled `future` is left alone: it is an overlay a post can hold at
+		// any stage, and a crossing that commits it is no go-live either way.
+		if ( $from_region !== $to_region && $previous_status === $to_region ) {
+			$previous_status = $from_region;
+		}
+
 		// Region crossing: write the target region's status through core BEFORE the
 		// stage-meta write; a core failure surfaces and the stage does not move.
 		// Same-region moves never touch post_status — pending, future, whatever core
@@ -1168,9 +1181,11 @@ class StatusManager {
 			// nothing and fires no core status hooks. This narrows the window to
 			// one wp_update_post(); the compare-and-swap below still decides.
 			$stage_now = $this->read_stage_before_first_write( $post_id );
-			if ( null === $stage_now ) {
-				// The read failed (logged), so whether the post is still where
-				// this move was checked from is unknown. Write nothing.
+			if ( null === $stage_now || '' === $stage_now ) {
+				// The read failed (logged), or found no stage: the post was
+				// deleted or left its workflow mid-move, or a lagging replica
+				// has not seen it yet. Either way, whether the post is still
+				// where this move was checked from is unknown. Write nothing.
 				return new \WP_Error(
 					'transition_read_failed',
 					__( 'The workflow stage could not be read. The post was not moved.', 'vip-workflows' ),
@@ -1198,7 +1213,7 @@ class StatusManager {
 			// that yields no status writes nothing: the put-back would be
 			// impossible, and an empty status would be stored as `draft`.
 			$status_before_write = $this->read_status_before_first_write( $post_id );
-			if ( null === $status_before_write || '' === $status_before_write ) {
+			if ( null === $status_before_write ) {
 				return new \WP_Error(
 					'transition_read_failed',
 					__( 'The post status could not be read. The post was not moved.', 'vip-workflows' ),

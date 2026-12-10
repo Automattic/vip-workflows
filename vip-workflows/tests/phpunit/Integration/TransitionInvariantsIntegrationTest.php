@@ -478,6 +478,42 @@ class TransitionInvariantsIntegrationTest extends TestCase
 	}
 
 	/**
+	 * A stage re-check that finds no stage, as for a post deleted mid-move or
+	 * one a lagging replica hasn't got yet, says the read failed. It is not a
+	 * race: there is no stage to name as the one the post moved to. It writes
+	 * nothing and sends no events.
+	 */
+	public function test_a_crossing_whose_stage_read_finds_no_stage_writes_nothing(): void
+	{
+		global $wpdb;
+
+		$post_id = $this->make_post( 'draft', 'draft' );
+
+		$pattern  = '/^SELECT meta_value FROM \S+ WHERE post_id = ' . $post_id . ' AND meta_key = \'' . StatusManager::STAGE_META_KEY . '\' ORDER BY/';
+		$no_stage = static fn( $query ) => preg_match( $pattern, $query ) ? "SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id = 0 LIMIT 1" : $query;
+
+		$events = array();
+		$spy    = static function ( $event_type ) use ( &$events ): void {
+			$events[] = (string) $event_type;
+		};
+		add_filter( 'query', $no_stage );
+		add_action( 'vip_workflows_event_emitted', $spy );
+
+		try {
+			$result = ( new StatusManager() )->transition( $post_id, 'live' );
+		} finally {
+			remove_filter( 'query', $no_stage );
+			remove_action( 'vip_workflows_event_emitted', $spy );
+		}
+
+		$this->assertInstanceOf( 'WP_Error', $result );
+		$this->assertSame( 'transition_read_failed', $result->get_error_code() );
+		$this->assertSame( 500, $result->get_error_data()['status'] );
+		$this->assertSame( array( 'draft', 'draft' ), $this->stored_state( $post_id ) );
+		$this->assertSame( array(), $events );
+	}
+
+	/**
 	 * Run a callback with the first query matching a pattern failing, as a
 	 * query to a database that has gone away does.
 	 *
@@ -675,6 +711,52 @@ class TransitionInvariantsIntegrationTest extends TestCase
 		$this->assertSame( 'draft', $contexts[0]['previous_status'] );
 		$this->assertSame( 'publish', $contexts[0]['committed_status'] );
 		$this->assertContains( 'post.published', $events );
+	}
+
+	/**
+	 * The other order: the first request has written `publish` and is in its
+	 * save_post hooks when the second one starts, so the second one reads
+	 * `publish` at a stage in the draft region. The second one wins the stage
+	 * swap and the first one gets the 409, so the second one reports the
+	 * go-live, once.
+	 */
+	public function test_a_publish_that_starts_after_another_ones_status_write_reports_the_go_live(): void
+	{
+		$post_id = $this->make_post( 'draft', 'draft' );
+
+		$events = array();
+		$spy    = static function ( $event_type ) use ( &$events ): void {
+			$events[] = (string) $event_type;
+		};
+		add_action( 'vip_workflows_event_emitted', $spy );
+
+		$second = null;
+		$fired  = false;
+		$other  = static function ( $saved_id ) use ( &$fired, &$second, $post_id ): void {
+			if ( $fired || (int) $saved_id !== $post_id ) {
+				return;
+			}
+			$fired  = true;
+			$second = ( new StatusManager() )->transition( $post_id, 'live' );
+		};
+		add_action( 'save_post', $other, 1 );
+
+		try {
+			$first = ( new StatusManager() )->transition( $post_id, 'live' );
+		} finally {
+			remove_action( 'save_post', $other, 1 );
+			remove_action( 'vip_workflows_event_emitted', $spy );
+		}
+
+		$this->assertTrue( $second );
+		$this->assertWPError( $first );
+		$this->assertSame( 'transition_conflict', $first->get_error_code() );
+		$this->assertSame( array( 'live', 'publish' ), $this->stored_state( $post_id ) );
+		$this->assertSame(
+			1,
+			count( array_keys( $events, 'post.published', true ) ),
+			'Exactly one go-live is sent.'
+		);
 	}
 
 	/**
