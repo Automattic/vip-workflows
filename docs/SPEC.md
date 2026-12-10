@@ -963,7 +963,7 @@ flowchart TD
 
 - **Messages arrive only when the queue runs.** With WP-Cron off and no runner, they never arrive.
 - **A custom channel that throws marks its job failed in Scheduled Actions.** The move and its request are unaffected.
-- **Email can look set up when it sends to nobody.** With no email settings saved, the Email channel reports itself configured but has no recipients. "Notify admins" emails every administrator, with one `wp_mail()` call each.
+- **"Notify admins" emails every administrator**, with one `wp_mail()` call each.
 - **Two moves inside 60 seconds send one message.** For the same post, event and channel, the second message in that window is dropped.
 
 **Code**

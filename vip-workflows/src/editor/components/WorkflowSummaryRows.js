@@ -24,10 +24,7 @@
  */
 
 import { useEffect, useState } from '@wordpress/element';
-import {
-	__experimentalDivider as Divider,
-	Notice as DismissibleNotice,
-} from '@wordpress/components';
+import { Notice as DismissibleNotice } from '@wordpress/components';
 import { Stack } from '@wordpress/ui';
 import { useDispatch, useSelect } from '@wordpress/data';
 import { __ } from '@wordpress/i18n';
@@ -275,7 +272,7 @@ export function WorkflowSummaryRows( { grouped = true } = {} ) {
 			gap="md"
 		>
 			{ hasRows && (
-				<Divider className="vip-workflows-summary-rows__divider" />
+				<hr className="vip-workflows-summary-rows__divider" />
 			) }
 			{ /* Core's own rows sit in a VStack at `spacing={ 1 }`, 4px apart;
 			     `xs` is that 4px, so the workflow's rows keep core's rhythm. */ }
