@@ -276,6 +276,39 @@ abstract class TestCase extends YoastTestCase
     }
 
     /**
+     * Answer the stage and status reads a region-crossing transition makes
+     * straight from the database before its first write.
+     *
+     * They answer from the test's get_post_meta and get_post_status stubs, so
+     * each test keeps one source for what the post holds. A changed query
+     * matches nothing and fails.
+     *
+     * @param \Mockery\MockInterface $wpdb The $wpdb double.
+     */
+    protected function answer_pre_write_reads( $wpdb ): void
+    {
+        $wpdb->posts      = 'wp_posts';
+        $wpdb->postmeta   = 'wp_postmeta';
+        $wpdb->last_error = '';
+        $wpdb->shouldReceive( 'prepare' )
+            ->with( 'SELECT meta_value FROM wp_postmeta WHERE post_id = %d AND meta_key = %s ORDER BY meta_id ASC LIMIT 1', \Mockery::type( 'int' ), '_vip_workflows_current_stage_key' )
+            ->andReturnUsing( fn( $query, $post_id ) => 'stage-read:' . $post_id )
+            ->byDefault();
+        $wpdb->shouldReceive( 'prepare' )
+            ->with( 'SELECT post_status FROM wp_posts WHERE ID = %d', \Mockery::type( 'int' ) )
+            ->andReturnUsing( fn( $query, $post_id ) => 'status-read:' . $post_id )
+            ->byDefault();
+        $wpdb->shouldReceive( 'get_var' )
+            ->with( \Mockery::pattern( '/^stage-read:\d+$/' ) )
+            ->andReturnUsing( fn( $read ) => get_post_meta( (int) explode( ':', $read )[1], '_vip_workflows_current_stage_key', true ) )
+            ->byDefault();
+        $wpdb->shouldReceive( 'get_var' )
+            ->with( \Mockery::pattern( '/^status-read:\d+$/' ) )
+            ->andReturnUsing( fn( $read ) => get_post_status( (int) explode( ':', $read )[1] ) )
+            ->byDefault();
+    }
+
+    /**
      * Create a mock WP_Post object.
      *
      * @param array $args Post properties.
