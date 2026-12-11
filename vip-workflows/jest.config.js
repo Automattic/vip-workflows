@@ -10,10 +10,19 @@
  */
 module.exports = {
 	preset: '@wordpress/jest-preset-default',
+	setupFilesAfterEnv: [ '<rootDir>/tests/unit-js/jest-setup.js' ],
 	transform: {
-		'\\.[jt]sx?$': [
+		'\\.m?[jt]sx?$': [
 			'babel-jest',
 			{ presets: [ '@wordpress/babel-preset-default' ] },
 		],
 	},
+	// @wordpress/theme is published as ES modules only, and the CommonJS build
+	// of @wordpress/ui requires it. Jest loads modules as CommonJS, so Babel
+	// must transform that package too. The first lookahead finds the innermost
+	// node_modules directory, because npm installs these packages below the
+	// packages that use them.
+	transformIgnorePatterns: [
+		'/node_modules/(?!.*/node_modules/)(?!(@wordpress/theme|uuid)/)',
+	],
 };
