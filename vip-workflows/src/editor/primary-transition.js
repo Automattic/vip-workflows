@@ -45,8 +45,8 @@ const PRE_PUBLISH_REGIONS = [ 'draft', 'pending' ];
  * A stage whose agent run failed withholds its transitions, so it has no
  * primary transition. What the header offers there is Run again, when the
  * server says the run can go again, or Go back, when it names the stage to go
- * back to. A failure with neither releases the stage's routed transitions
- * instead, and those are judged as transitions.
+ * back to. A failure with no stage to go back to releases the stage's routed
+ * transitions instead, and those are judged as transitions.
  *
  * @param {?Object} workflow The status endpoint's payload.
  * @return {boolean} True when the header draws Run again or Go back.
