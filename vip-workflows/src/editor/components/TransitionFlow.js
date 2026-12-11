@@ -74,6 +74,13 @@ export const HEADER_NOTICE_ID = 'vip-workflows-transition-refused';
 const AGENT_REFRESH_NOTICE_ID = 'vip-workflows-agent-refresh';
 
 /**
+ * The editor notice that says why a stage agent moved the post here.
+ *
+ * @type {string}
+ */
+const AGENT_NOTE_NOTICE_ID = 'vip-workflows-agent-note';
+
+/**
  * The code a move is abandoned under when the author backs out of one of its
  * questions. Nothing was written, so nothing is reported.
  *
@@ -274,6 +281,57 @@ export function TransitionFlow() {
 			setWarningsModal( null );
 		}
 	}, [ warningsModal, workflow ] );
+
+	// Why a stage agent moved the post to this stage, said once where it is
+	// seen without opening anything. An agent that sends a post back leaves
+	// its reason as the move's comment, and the post otherwise looks exactly
+	// as it did — so the next person sends it again and gets the same answer.
+	// An editor notice rather than something drawn in the panel alone, which
+	// is closed until someone opens it. Keyed on the move, so a poll that
+	// reads the same note says nothing new, and a later move by the same
+	// agent is told again. Taken down when the post moves on.
+	const agentNote = workflow?.agent_note;
+	const agentNoteKey = agentNote?.comment
+		? `${ agentNote.created_at }|${ agentNote.ability_id }|${ agentNote.comment }`
+		: '';
+	const shownAgentNoteRef = useRef( '' );
+	useEffect( () => {
+		if ( agentNoteKey === shownAgentNoteRef.current ) {
+			return;
+		}
+		const hadNote = '' !== shownAgentNoteRef.current;
+		shownAgentNoteRef.current = agentNoteKey;
+
+		if ( ! agentNoteKey ) {
+			if ( hadNote ) {
+				removeNotice( AGENT_NOTE_NOTICE_ID );
+			}
+			return;
+		}
+
+		createInfoNotice(
+			agentNote.label
+				? sprintf(
+						/* translators: 1: the agent's name, e.g. "Copy edit". 2: the reason the agent gave. */
+						__(
+							'%1$s moved this post here: %2$s',
+							'vip-workflows'
+						),
+						agentNote.label,
+						agentNote.comment
+					)
+				: sprintf(
+						/* translators: %s: the reason the agent gave. */
+						__(
+							'An AI agent moved this post here: %s',
+							'vip-workflows'
+						),
+						agentNote.comment
+					),
+			{ id: AGENT_NOTE_NOTICE_ID, isDismissible: true }
+		);
+		// eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the note's identity; the note object is a new one on every status read
+	}, [ agentNoteKey, createInfoNotice, removeNotice ] );
 
 	// While an agent is working, poll so every surface picks up the outcome
 	// (transition away, or fail-in-place) without a manual reload.
