@@ -30,6 +30,14 @@ jest.mock( '@wordpress/edit-post', () => ( { store: 'core/edit-post' } ) );
 jest.mock( '@wordpress/notices', () => ( { store: 'core/notices' } ) );
 jest.mock( '@wordpress/a11y', () => ( { speak: jest.fn() } ) );
 
+// The stored post is read through core-data, which is stubbed above. Whether
+// an agent's run changed it is each test's to say; the reading itself is
+// pinned in stored-post.test.js.
+jest.mock( '../../src/editor/stored-post', () => ( {
+	storedPostChanged: jest.fn(),
+	discardPostEdits: jest.fn(),
+} ) );
+
 import { createReduxStore, dispatch, register, select } from '@wordpress/data';
 import { SlotFillProvider, Slot } from '@wordpress/components';
 
@@ -138,6 +146,10 @@ import {
 	REPLACES_PUBLISH_CLASS,
 } from '../../src/editor/components/WorkflowHeaderAction';
 import { TransitionFlow } from '../../src/editor/components/TransitionFlow';
+import {
+	discardPostEdits,
+	storedPostChanged,
+} from '../../src/editor/stored-post';
 import { PluginPrePublishPanel } from '@wordpress/editor';
 
 const STATUS_PATH = '/vip-workflows/v1/workflow/post/42/status';
@@ -282,6 +294,28 @@ function reloads() {
 }
 
 /**
+ * After a move made by discarding unsaved edits: the edits are taken out of
+ * the editor, and a moment later it reloads on the stored post. jsdom reports
+ * the reload as an error, which is accepted here. Needs fake timers.
+ */
+async function storedPostIsShown() {
+	await waitFor( () =>
+		expect( discardPostEdits ).toHaveBeenCalledWith(
+			expect.anything(),
+			'post',
+			42
+		)
+	);
+	expect( discardPostEdits ).toHaveBeenCalledTimes( 1 );
+
+	await act( async () => {
+		jest.advanceTimersByTime( 800 );
+	} );
+	expect( reloads() ).toBe( 1 );
+	expect( console ).toHaveErrored();
+}
+
+/**
  * Render a post whose stage agent is running, then let it finish and route
  * the post on while the author has unsaved edits. Needs fake timers.
  */
@@ -325,6 +359,10 @@ describe( 'WorkflowHeaderAction', () => {
 		setCoreEditor( CORE_EDITOR );
 		document.body.classList.remove( REPLACES_PUBLISH_CLASS );
 		seedEditorStore();
+		// An agent's run that changed the stored post, unless a test says not.
+		storedPostChanged.mockReset();
+		storedPostChanged.mockResolvedValue( true );
+		discardPostEdits.mockClear();
 	} );
 
 	it( 'labels the main half with the first transition and stands in for Publish', async () => {
@@ -1755,9 +1793,10 @@ describe( 'WorkflowHeaderAction', () => {
 	} );
 
 	/**
-	 * An agent that finishes onto a held route has already written the post.
-	 * The editor still holds the copy from before it ran, so Continue moves
-	 * the post on what the database holds and saves nothing over it.
+	 * An agent that finishes onto a held route may have written the post
+	 * already. When it has, the editor still holds the copy from before it
+	 * ran, so Continue moves the post on what the database holds and saves
+	 * nothing over it.
 	 */
 	it( 'continues an agent-held route without saving over the agent', async () => {
 		jest.useFakeTimers();
@@ -1803,10 +1842,10 @@ describe( 'WorkflowHeaderAction', () => {
 
 			// The author has typed since; the agent's version is what moves.
 			expect(
-				await screen.findByText( 'Your edits won’t move' )
+				await screen.findByText( 'Unsaved changes' )
 			).toBeInTheDocument();
 			expect( transitionPosts() ).toHaveLength( 0 );
-			await pressDialogButton( 'Move the agent’s version' );
+			await pressDialogButton( 'Discard my changes' );
 
 			await waitFor( () =>
 				expect( transitionPosts() ).toEqual( [
@@ -1822,6 +1861,162 @@ describe( 'WorkflowHeaderAction', () => {
 					String( path ).endsWith( '/agent-revert' )
 				)
 			).toHaveLength( 0 );
+			expect( savePost ).not.toHaveBeenCalled();
+			await storedPostIsShown();
+		} finally {
+			jest.useRealTimers();
+		}
+	} );
+
+	/**
+	 * A run stopped at the publish boundary has finished too. When the agent
+	 * wrote the post before its move was held, whichever of the offered moves
+	 * a person takes from this editor moves the agent's version, and saves
+	 * nothing over it. The other route is the one pressed here, so the
+	 * publish confirmation stays out of the way.
+	 */
+	it( 'moves on from a run held at the publish boundary without saving over the agent', async () => {
+		jest.useFakeTimers();
+
+		try {
+			await renderHeader(
+				statusResponse( { agent_pending: true, transitions: [] } )
+			);
+			await act( async () => {} );
+
+			apiFetch.mockImplementation( ( { path } ) =>
+				Promise.resolve(
+					path === TRANSITION_PATH
+						? statusResponse()
+						: statusResponse( {
+								transitions: [ TO_REVIEW, TO_LIVE ],
+								agent_job: {
+									status: 'failed',
+									error: 'The agent run completed, but attempted to publish this post. AI stages are not permitted to publish.',
+									held: {
+										to: 'live',
+										label: 'Live',
+										outcome: 'pass',
+									},
+								},
+							} )
+				)
+			);
+			setCoreEditor( { dirty: true } );
+
+			await act( async () => {
+				jest.advanceTimersByTime( 5000 );
+			} );
+
+			await pressSendToReview();
+
+			// The author has typed since; the agent's version is what moves.
+			expect(
+				await screen.findByText( 'Unsaved changes' )
+			).toBeInTheDocument();
+			expect( transitionPosts() ).toHaveLength( 0 );
+			await pressDialogButton( 'Discard my changes' );
+
+			await waitFor( () =>
+				expect( transitionPosts() ).toEqual( [
+					expect.objectContaining( { to_status: 'review' } ),
+				] )
+			);
+			expect( savePost ).not.toHaveBeenCalled();
+			await storedPostIsShown();
+		} finally {
+			jest.useRealTimers();
+		}
+	} );
+
+	/**
+	 * A stage agent that only returns a verdict writes nothing. The post the
+	 * database holds is then the one the editor loaded, so there is nothing
+	 * of the agent's to save over: the edits are saved and the move goes
+	 * ahead, with no question.
+	 */
+	it( 'saves the edits and moves, unasked, when the held run left the stored post as it was', async () => {
+		jest.useFakeTimers();
+
+		try {
+			await renderHeader(
+				statusResponse( { agent_pending: true, transitions: [] } )
+			);
+			await act( async () => {} );
+
+			apiFetch.mockImplementation( ( { path } ) =>
+				Promise.resolve(
+					path === TRANSITION_PATH
+						? statusResponse()
+						: statusResponse( {
+								transitions: [ TO_REVIEW, TO_LIVE ],
+								agent_job: {
+									status: 'failed',
+									error: 'The agent run completed, but attempted to publish this post. AI stages are not permitted to publish.',
+									held: {
+										to: 'live',
+										label: 'Live',
+										outcome: 'pass',
+									},
+								},
+							} )
+				)
+			);
+			storedPostChanged.mockResolvedValue( false );
+			setCoreEditor( { dirty: true } );
+
+			await act( async () => {
+				jest.advanceTimersByTime( 5000 );
+			} );
+
+			await pressSendToReview();
+
+			await waitFor( () =>
+				expect( transitionPosts() ).toEqual( [
+					expect.objectContaining( { to_status: 'review' } ),
+				] )
+			);
+			expect( savePost ).toHaveBeenCalledTimes( 1 );
+			expect(
+				screen.queryByText( 'Unsaved changes' )
+			).not.toBeInTheDocument();
+			expect( storedPostChanged ).toHaveBeenCalledWith(
+				expect.anything(),
+				'post',
+				42
+			);
+			// Asked once: the answer stands for the save that follows.
+			expect( storedPostChanged ).toHaveBeenCalledTimes( 1 );
+
+			// Nothing was given up, so nothing is discarded or reloaded.
+			await act( async () => {
+				jest.advanceTimersByTime( 800 );
+			} );
+			expect( discardPostEdits ).not.toHaveBeenCalled();
+			expect( reloads() ).toBe( 0 );
+		} finally {
+			jest.useRealTimers();
+		}
+	} );
+
+	it( 'stops the move when the stored post cannot be read', async () => {
+		jest.useFakeTimers();
+
+		try {
+			await agentFinishesUnderEdits();
+			storedPostChanged.mockRejectedValue( new Error( 'offline' ) );
+			await pressSendToReview();
+
+			await waitFor( () =>
+				expect( createErrorNotice ).toHaveBeenCalledWith(
+					'Could not check the saved post for changes. Try again.',
+					expect.anything()
+				)
+			);
+			expect(
+				screen.queryByText( 'Unsaved changes' )
+			).not.toBeInTheDocument();
+			expect( transitionPosts() ).toHaveLength( 0 );
 			expect( savePost ).not.toHaveBeenCalled();
 		} finally {
 			jest.useRealTimers();
@@ -1854,9 +2049,10 @@ describe( 'WorkflowHeaderAction', () => {
 	 * Once the agent has outrun the editor, the database holds its version
 	 * and the screen an older copy with edits on top. Saving would undo the
 	 * agent, and moving without saving leaves the edits behind — so the
-	 * move says which content goes, and offers the reload instead.
+	 * move says so, tells the author how to keep the edits, and leads with
+	 * the answer that loses nothing.
 	 */
-	it( 'asks which version moves after the agent outran unsaved edits', async () => {
+	it( 'asks before a move would leave unsaved edits behind an agent’s newer version', async () => {
 		jest.useFakeTimers();
 
 		try {
@@ -1864,51 +2060,49 @@ describe( 'WorkflowHeaderAction', () => {
 			await pressSendToReview();
 
 			expect(
-				await screen.findByText( 'Your edits won’t move' )
+				await screen.findByText( 'Unsaved changes' )
 			).toBeInTheDocument();
 			expect(
 				screen.getByText(
-					'The agent’s version moves, not your unsaved edits. Reloading shows it and discards them.'
+					'A recent AI agent run updated this post after you opened it, so your changes were made to an older version. To keep them, cancel, copy your changes somewhere, reload the page, and add them again.'
 				)
 			).toBeInTheDocument();
 			expect(
-				screen.getByRole( 'button', { name: 'Reload' } )
+				screen.getByRole( 'button', { name: 'Cancel' } )
 			).toHaveClass( 'is-primary' );
+			const discard = screen.getByRole( 'button', {
+				name: 'Discard my changes',
+			} );
+			expect( discard ).toHaveClass( 'is-secondary' );
+			expect( discard ).toHaveClass( 'is-destructive' );
+			// Cancel leads from the primary's place, after the other button.
+			const order = screen
+				.getAllByRole( 'button' )
+				.map( ( button ) => button.textContent );
+			expect( order.indexOf( 'Cancel' ) ).toBeGreaterThan(
+				order.indexOf( 'Discard my changes' )
+			);
 			expect( transitionPosts() ).toHaveLength( 0 );
 		} finally {
 			jest.useRealTimers();
 		}
 	} );
 
-	it( 'moves the agent’s version without saving over it when told to', async () => {
+	it( 'moves the agent’s version without saving over it when the edits are discarded', async () => {
 		jest.useFakeTimers();
 
 		try {
 			await agentFinishesUnderEdits();
 			await pressSendToReview();
-			await pressDialogButton( 'Move the agent’s version' );
+			await pressDialogButton( 'Discard my changes' );
 
 			await waitFor( () =>
 				expect( transitionPosts() ).toHaveLength( 1 )
 			);
 			expect( savePost ).not.toHaveBeenCalled();
-		} finally {
-			jest.useRealTimers();
-		}
-	} );
-
-	it( 'reloads instead of moving when Reload is chosen', async () => {
-		jest.useFakeTimers();
-
-		try {
-			await agentFinishesUnderEdits();
-			await pressSendToReview();
-			await pressDialogButton( 'Reload' );
-
-			expect( reloads() ).toBe( 1 );
-			expect( console ).toHaveErrored();
-			expect( transitionPosts() ).toHaveLength( 0 );
-			expect( savePost ).not.toHaveBeenCalled();
+			// Discarded for real: out of the editor, so a later Update cannot
+			// save them over the agent's version, and the stored post is shown.
+			await storedPostIsShown();
 		} finally {
 			jest.useRealTimers();
 		}
@@ -1922,7 +2116,11 @@ describe( 'WorkflowHeaderAction', () => {
 			await pressSendToReview();
 			await pressDialogButton( 'Cancel' );
 
+			await act( async () => {
+				jest.advanceTimersByTime( 800 );
+			} );
 			expect( reloads() ).toBe( 0 );
+			expect( discardPostEdits ).not.toHaveBeenCalled();
 			expect( transitionPosts() ).toHaveLength( 0 );
 			expect( savePost ).not.toHaveBeenCalled();
 			expect( createErrorNotice ).not.toHaveBeenCalled();
@@ -1943,8 +2141,11 @@ describe( 'WorkflowHeaderAction', () => {
 				expect( transitionPosts() ).toHaveLength( 1 )
 			);
 			expect(
-				screen.queryByText( 'Your edits won’t move' )
+				screen.queryByText( 'Unsaved changes' )
 			).not.toBeInTheDocument();
+			// Nothing unsaved, so there is nothing to compare or to discard.
+			expect( storedPostChanged ).not.toHaveBeenCalled();
+			expect( discardPostEdits ).not.toHaveBeenCalled();
 			expect( savePost ).not.toHaveBeenCalled();
 		} finally {
 			jest.useRealTimers();

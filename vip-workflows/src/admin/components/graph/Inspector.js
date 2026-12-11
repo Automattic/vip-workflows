@@ -53,7 +53,6 @@ import {
 	missingHandOffs,
 	outcomesRoutedTo,
 	endpointMoveVerdict,
-	publishSettingFixesRoute,
 	START_ID,
 	END_ID,
 } from './graph-model';
@@ -544,10 +543,6 @@ function renderPanel( {
 				// target, as `disabled` is, so a selection carrying no outcome
 				// (a legacy duplicate transition's row) gets the hold's notice too.
 				publishHeld={ disabled && sharing.length > 0 }
-				suggestAgentPublish={ publishSettingFixesRoute(
-					sourceStage,
-					selection.to
-				) }
 				availableRoles={ availableRoles }
 				availableTools={ availableTools }
 				toolsLoaded={ toolsLoaded }

@@ -48,6 +48,7 @@ import {
 } from '../../common/confirm-workflow-side-effect';
 import { useHasOtherEditorsOpen } from '../co-editing';
 import { refreshPostEntity } from '../refresh-post-entity';
+import { discardPostEdits, storedPostChanged } from '../stored-post';
 import {
 	REQUIRED_METADATA_LOCK,
 	useRequiredMetadataGate,
@@ -201,8 +202,8 @@ export function TransitionFlow() {
 
 	// The answers the author has given about the move in flight: publish a
 	// live post's edits (`liveEdits`), save a live post's meta boxes or not
-	// (`metaBoxes`), move the agent's version over unsaved edits
-	// (`agentVersion`). Asked when the move is pressed and re-checked just
+	// (`metaBoxes`), discard unsaved edits so the stored post moves
+	// (`discardEdits`). Asked when the move is pressed and re-checked just
 	// before its save, so the second look asks only about what changed in
 	// between. `liveEdits` holds the edits object the yes was given for, so
 	// an edit made after it is asked about again. A new move starts with none.
@@ -350,9 +351,14 @@ export function TransitionFlow() {
 		if (
 			[ 'failed', 'warnings_pending' ].includes( agentJobState?.status )
 		) {
-			// A held route is a finished run: the agent wrote before it was
-			// stopped, and Continue must not save the editor's copy over it.
-			if ( 'warnings_pending' === agentJobState.status ) {
+			// A held route is a finished run, whether soft warnings held it or
+			// the publish boundary did: the agent may have written before it
+			// was stopped, and the move that follows must not save the
+			// editor's copy over what it wrote. decideSave looks.
+			if (
+				'warnings_pending' === agentJobState.status ||
+				agentJobState.held
+			) {
 				agentOutranEditorRef.current = true;
 			}
 			return;
@@ -451,7 +457,8 @@ export function TransitionFlow() {
 	 * - A stage agent has outrun the editor: the database holds what the agent
 	 *   wrote and the editor an older copy, so saving would undo the agent's
 	 *   work. The move goes on without a save — but over unsaved edits only
-	 *   once the author has chosen that over reloading.
+	 *   once the author has chosen to discard them. A run that changed none of
+	 *   the stored text has outrun nothing: the edits are saved as on any move.
 	 * - Unsaved edits core will not save (no title, no content, no excerpt):
 	 *   savePost() would return without a request and the next stage would get
 	 *   the older stored copy. The move is stopped.
@@ -480,31 +487,55 @@ export function TransitionFlow() {
 		const live = 'publish' === editor.getCurrentPostAttribute( 'status' );
 
 		if ( agentOutranEditorRef.current ) {
-			if ( dirty && ! consent.agentVersion ) {
-				const choice = await confirm(
+			// Nothing unsaved, or the author has given the edits up for this
+			// move: the stored post moves as it is.
+			if ( ! dirty || consent.discardEdits ) {
+				return false;
+			}
+
+			let changed;
+			try {
+				changed = await storedPostChanged( registry, postType, postId );
+			} catch {
+				// Unread, the stored post cannot be called unchanged, and
+				// calling it changed would tell the author something nobody
+				// knows. Nothing is saved and nothing moves.
+				throw {
+					code: 'stored_post_unread',
+					message: __(
+						'Could not check the saved post for changes. Try again.',
+						'vip-workflows'
+					),
+				};
+			}
+
+			if ( changed ) {
+				const discard = await confirm(
 					__(
-						'The agent’s version moves, not your unsaved edits. Reloading shows it and discards them.',
+						'A recent AI agent run updated this post after you opened it, so your changes were made to an older version. To keep them, cancel, copy your changes somewhere, reload the page, and add them again.',
 						'vip-workflows'
 					),
 					{
-						title: __( 'Your edits won’t move', 'vip-workflows' ),
-						confirmLabel: __( 'Reload', 'vip-workflows' ),
-						alternativeLabel: __(
-							'Move the agent’s version',
+						title: __( 'Unsaved changes', 'vip-workflows' ),
+						confirmLabel: __(
+							'Discard my changes',
 							'vip-workflows'
 						),
+						isDestructive: true,
+						leadWithCancel: true,
 					}
 				);
 
-				if ( true === choice ) {
-					window.location.reload();
-				}
-				if ( CONFIRM_ALTERNATIVE !== choice ) {
+				if ( true !== discard ) {
 					throw { code: MOVE_CANCELLED };
 				}
-				consent.agentVersion = true;
+				consent.discardEdits = true;
+				return false;
 			}
-			return false;
+
+			// The run stored no text the editor's copy lacks, so the editor
+			// was not outrun and its edits are saved as on any other move.
+			agentOutranEditorRef.current = false;
 		}
 
 		if ( dirty ) {
@@ -629,6 +660,28 @@ export function TransitionFlow() {
 	};
 
 	/**
+	 * After a move the author made by discarding their unsaved edits: take the
+	 * edits out of the editor, then show the stored post.
+	 *
+	 * Left in, the edits would stay on screen over a record re-read from the
+	 * database, and a later Update would save them over the agent's version —
+	 * the one thing the author was asked about and said no to. Cleared first,
+	 * the reload meets a clean editor and has nothing to ask. It waits a
+	 * moment, as the reload after an agent's own move does, so the move's
+	 * announcement lands first.
+	 */
+	const showStoredPost = () => {
+		discardPostEdits( registry, postType, postId );
+
+		if ( ! reloadTimerRef.current ) {
+			reloadTimerRef.current = setTimeout(
+				() => window.location.reload(),
+				800
+			);
+		}
+	};
+
+	/**
 	 * Run a failed stage agent again, in place.
 	 *
 	 * The agent reads the stored post, so the author's unsaved edits are saved
@@ -654,6 +707,11 @@ export function TransitionFlow() {
 			)
 		)
 			.then( () => rerunAgentStage() )
+			.then( () => {
+				if ( consentRef.current.discardEdits ) {
+					showStoredPost();
+				}
+			} )
 			.catch( ( err ) => {
 				setTransitioningTo( null );
 
@@ -856,6 +914,12 @@ export function TransitionFlow() {
 						isDismissible: true,
 					} );
 				} );
+
+				// The author gave their unsaved edits up to make this move:
+				// they go now, and the editor shows the stored post.
+				if ( consentRef.current.discardEdits ) {
+					showStoredPost();
+				}
 
 				// The write changed the post server-side, so the editor chrome
 				// (Save button, Summary status) has to re-read the record.

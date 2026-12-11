@@ -2464,24 +2464,28 @@ describe( 'validateSequence for AI stages', () => {
 			stages: agentStages( { pass: 'done' } ),
 		} );
 		expect( ( result.warnings.review || [] ).join( ' ' ) ).toContain(
-			'Sequence settings do not allow AI stages to publish, please route the pass outcome to another stage.'
+			'AI stages cannot publish content, please reroute or allow AI stage publishing in sequence settings.'
 		);
 		expect( result.errors ).toEqual( [] );
 	} );
 
-	it( 'names each held outcome in its warning', () => {
-		const warn = ( routing ) =>
+	// One sentence on every held route. It names no outcome: an outcome key is
+	// not a word the author sees anywhere else. So it is said once for a stage,
+	// however many of its outcomes are held.
+	it( 'says the same sentence for any held outcome, once for the stage', () => {
+		const held = ( routing ) =>
 			validateSequence( {
 				name: 'Flow',
 				stages: agentStages( routing ),
-			} ).warnings.review.join( ' ' );
+			} ).warnings.review.filter(
+				( warning ) =>
+					warning ===
+					'AI stages cannot publish content, please reroute or allow AI stage publishing in sequence settings.'
+			);
 
-		expect( warn( { pass: 'draft', error: 'done' } ) ).toContain(
-			'please route the error outcome to another stage.'
-		);
-		const shared = warn( { pass: 'done', fail: 'done' } );
-		expect( shared ).toContain( 'route the pass outcome' );
-		expect( shared ).toContain( 'route the fail outcome' );
+		expect( held( { pass: 'draft', error: 'done' } ) ).toHaveLength( 1 );
+		expect( held( { pass: 'done', fail: 'done' } ) ).toHaveLength( 1 );
+		expect( held( { pass: 'draft' } ) ).toHaveLength( 0 );
 	} );
 
 	it( 'holds only routes that cross into publish or private', () => {
@@ -2515,7 +2519,7 @@ describe( 'validateSequence for AI stages', () => {
 		} );
 		const warnings = ( result.warnings.review || [] ).join( ' ' );
 		expect( warnings ).toContain(
-			'Sequence settings do not allow AI stages to publish, please route the pass outcome to another stage.'
+			'AI stages cannot publish content, please reroute or allow AI stage publishing in sequence settings.'
 		);
 		expect( warnings ).not.toContain( 'no outcome routed anywhere' );
 	} );
@@ -2550,7 +2554,7 @@ describe( 'validateSequence for AI stages', () => {
 
 		expect( result.warnings.featured || [] ).toEqual( [] );
 		expect( ( result.warnings.review || [] ).join( ' ' ) ).toContain(
-			'Sequence settings do not allow AI stages to publish, please route the pass outcome to another stage.'
+			'AI stages cannot publish content, please reroute or allow AI stage publishing in sequence settings.'
 		);
 	} );
 
