@@ -275,6 +275,51 @@ describe( 'eventSummary', () => {
 	} );
 } );
 
+describe( 'eventDescription for a cleanup run', () => {
+	it( 'adds up what the run removed from both tables', () => {
+		expect(
+			describeEvent( 'maintenance.cleanup', {
+				ability_results_deleted: 4,
+				events_deleted: 2100,
+				errors: [],
+				more_remaining: false,
+			} )
+		).toBe( 'Cleanup removed 2104 expired rows' );
+	} );
+
+	it( 'says more are queued when the run stopped at its budget', () => {
+		expect(
+			describeEvent( 'maintenance.cleanup', {
+				ability_results_deleted: 0,
+				events_deleted: 50000,
+				errors: [],
+				more_remaining: true,
+			} )
+		).toBe( 'Cleanup removed 50000 expired rows. More are queued.' );
+	} );
+
+	it( 'reads a run recorded before follow-ups as a finished one', () => {
+		expect(
+			describeEvent( 'maintenance.cleanup', {
+				ability_results_deleted: 1,
+				events_deleted: 0,
+				errors: [],
+			} )
+		).toBe( 'Cleanup removed 1 expired row' );
+	} );
+
+	it( 'leads with the error when a delete failed', () => {
+		expect(
+			describeEvent( 'maintenance.cleanup', {
+				ability_results_deleted: null,
+				events_deleted: 3,
+				errors: [ 'Lock wait timeout exceeded' ],
+				more_remaining: false,
+			} )
+		).toBe( 'Cleanup failed: Lock wait timeout exceeded' );
+	} );
+} );
+
 describe( 'sequence events', () => {
 	const changes = {
 		stages_added: [ { key: 'legal', label: 'Legal review' } ],
@@ -350,50 +395,5 @@ describe( 'sequence events', () => {
 		expect(
 			describeEvent( 'sequence.updated', { statuses_count: 5 } )
 		).toBe( 'Sequence updated, now 5 stages' );
-	} );
-} );
-
-describe( 'eventDescription for a cleanup run', () => {
-	it( 'adds up what the run removed from both tables', () => {
-		expect(
-			describeEvent( 'maintenance.cleanup', {
-				ability_results_deleted: 4,
-				events_deleted: 2100,
-				errors: [],
-				more_remaining: false,
-			} )
-		).toBe( 'Cleanup removed 2104 expired rows' );
-	} );
-
-	it( 'says more are queued when the run stopped at its budget', () => {
-		expect(
-			describeEvent( 'maintenance.cleanup', {
-				ability_results_deleted: 0,
-				events_deleted: 50000,
-				errors: [],
-				more_remaining: true,
-			} )
-		).toBe( 'Cleanup removed 50000 expired rows. More are queued.' );
-	} );
-
-	it( 'reads a run recorded before follow-ups as a finished one', () => {
-		expect(
-			describeEvent( 'maintenance.cleanup', {
-				ability_results_deleted: 1,
-				events_deleted: 0,
-				errors: [],
-			} )
-		).toBe( 'Cleanup removed 1 expired row' );
-	} );
-
-	it( 'leads with the error when a delete failed', () => {
-		expect(
-			describeEvent( 'maintenance.cleanup', {
-				ability_results_deleted: null,
-				events_deleted: 3,
-				errors: [ 'Lock wait timeout exceeded' ],
-				more_remaining: false,
-			} )
-		).toBe( 'Cleanup failed: Lock wait timeout exceeded' );
 	} );
 } );

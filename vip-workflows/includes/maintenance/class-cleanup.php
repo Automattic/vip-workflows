@@ -227,8 +227,9 @@ class Cleanup implements ModuleInterface {
 
 			// A failed DELETE returns false, which is not zero rows: report it as
 			// the error it is rather than letting it read as a clean run that
-			// found nothing. No follow-up for it either: that would only fail
-			// again, once a minute.
+			// found nothing. This table asks for no follow-up either: it would
+			// only fail again, once a minute. A follow-up the other table asks
+			// for still comes back to this one.
 			if ( false === $rows ) {
 				return array(
 					'deleted' => $deleted > 0 ? $deleted : null,

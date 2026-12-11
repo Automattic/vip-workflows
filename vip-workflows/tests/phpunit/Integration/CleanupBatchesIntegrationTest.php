@@ -257,7 +257,7 @@ class CleanupBatchesIntegrationTest extends TestCase
 	}
 
 	/**
-	 * The plugin's own cleanup answers the follow-up hook, and deactivation
+	 * The plugin's own cleanup answers the follow-up hook, and `unschedule()`
 	 * clears a follow-up that is still queued.
 	 */
 	public function test_the_follow_up_hook_runs_the_cleanup_and_is_unscheduled_with_it(): void
