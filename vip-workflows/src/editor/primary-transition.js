@@ -40,13 +40,37 @@ export function getPrimaryTransition( transitions ) {
 const PRE_PUBLISH_REGIONS = [ 'draft', 'pending' ];
 
 /**
+ * Whether a failed AI stage gives the header an action of its own.
+ *
+ * A stage whose agent run failed withholds its transitions, so it has no
+ * primary transition. What the header offers there is Run again, when the
+ * server says the run can go again, or Go back, when it names the stage to go
+ * back to. A failure with no stage to go back to releases the stage's routed
+ * transitions instead, and those are judged as transitions.
+ *
+ * @param {?Object} workflow The status endpoint's payload.
+ * @return {boolean} True when the header draws Run again or Go back.
+ */
+export function hasFailedAgentAction( workflow ) {
+	const job = workflow?.agent_job;
+
+	return (
+		! workflow?.agent_pending &&
+		'failed' === job?.status &&
+		( !! job.can_rerun || !! job.revert_to )
+	);
+}
+
+/**
  * Whether the workflow button stands in for core's Publish button.
  *
  * Hiding a core control is the exception. It happens only when pressing
  * Publish could do nothing but fail: the post is in a live workflow, sits on
  * the draft side of the publish boundary, the person cannot bypass the
- * workflow, and the stage has somewhere for them to send it instead. Everyone
- * else keeps core's controls, with the save guard's confirmations as before.
+ * workflow, and the stage has somewhere for them to send it instead — a
+ * transition, or Run again or Go back on a stage whose agent run failed.
+ * Everyone else keeps core's controls, with the save guard's confirmations as
+ * before.
  *
  * The region is the guard's (`guard.current_region`), not the stage's own: it
  * is the server's answer to which side of the boundary the post is on, and it
@@ -75,7 +99,10 @@ export function replacesCorePublish(
 		return false;
 	}
 
-	if ( ! getPrimaryTransition( transitions ) ) {
+	if (
+		! getPrimaryTransition( transitions ) &&
+		! hasFailedAgentAction( workflow )
+	) {
 		return false;
 	}
 
