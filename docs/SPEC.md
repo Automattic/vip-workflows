@@ -462,7 +462,7 @@ The provider is the stored `vip_workflows_ai_provider` setting, or is derived fr
 | Call site | Fires when | Data sent |
 | --- | --- | --- |
 | Stage agents (copy edit, tag sanity, smart linking) | A post enters an AI stage that the sequence author configured (WP-Cron, see [Background work](#background-work)) | Post title, body and tags, wrapped as untrusted input. Copy edit writes a revision back to the post |
-| Source processing | An ideation source is uploaded or reprocessed (Action Scheduler) | Image bytes (vision), extracted PDF text, and summaries of transcripts |
+| Source processing | An ideation source is uploaded or reprocessed (Action Scheduler). A transcript is summarized only when the selected provider is configured | Image bytes (vision), extracted PDF text, and summaries of transcripts |
 | Whisper transcription | Audio or video source, whatever provider is selected. Needs an OpenAI key (`MediaProcessor::transcription_available()`); 25 MB maximum, 120 s timeout | **The raw media file**, to OpenAI (see footguns) |
 | Ideation assistants (seed analyst, editorial mentor, archive search, draft generation, source and project summaries, AI images) | An editor acts in the Ideation UI (REST) | Seed text, source content, project context and site search results |
 | Video analysis | An editor pins a video card. Runs only when AI is configured | The YouTube transcript |
@@ -513,7 +513,7 @@ Other outbound behavior:
 
 **Footguns**
 
-- **Whisper always uses the OpenAI key.** The raw media file is sent directly with `wp_remote_post` to `api.openai.com/v1/audio/transcriptions`, whichever provider is selected. The AI model settings and the Ideation upload surfaces say so. Without an OpenAI key, audio and video still upload and the Ideation surfaces warn that they won't be transcribed, adding where the key goes for a `manage_options` reader; the job's `MediaProcessor::process_file()` then fails the source with that reason, before its selected-provider check and before any request. Once a key is added, the source's retry transcribes it, provided the selected provider is configured: `process_file()` still checks that before transcribing.
+- **Whisper always uses the OpenAI key.** The raw media file is sent directly with `wp_remote_post` to `api.openai.com/v1/audio/transcriptions`, whichever provider is selected. The AI model settings and the Ideation upload surfaces say so. Without an OpenAI key, audio and video still upload and the Ideation surfaces warn that they won't be transcribed, adding where the key goes for a `manage_options` reader; the job's `MediaProcessor::process_file()` then fails the source with that reason, before any request. Once a key is added, the source's retry transcribes it. Transcription doesn't depend on the selected provider: only the summary does, and where that provider isn't configured, or the summary fails, the source completes with its transcript and no summary.
 - **Video transcripts depend on an undocumented endpoint.** The YouTube player call uses an undocumented YouTube endpoint and a spoofed browser user agent.
 - **Parse.ly receives post content.** Smart links and title suggestions send the post body to Parse.ly.
 - **Telemetry briefly switches the current user.** `Tracker::record()` calls `wp_set_current_user()` to attribute events that cron starts.
