@@ -964,15 +964,58 @@ class StatusManagerAgentGatingTest extends TestCase
         Functions\expect( 'wp_update_post' )->never();
         Functions\expect( 'update_post_meta' )->never();
 
+        // The refusal is the workflow's own rule, so it is written to the audit
+        // trail: one blocked-transition row, with the roles on both sides.
+        Functions\when( 'wp_roles' )->justReturn(
+            (object) array(
+                'role_names' => array(
+                    'editor' => 'Editor',
+                    'legal'  => 'Legal',
+                ),
+            )
+        );
+        Functions\when( 'translate_user_role' )->returnArg();
+
+        $logged = array();
+        global $wpdb;
+        $wpdb = Mockery::mock( 'wpdb' );
+        $wpdb->prefix = 'wp_';
+        $wpdb->shouldReceive( 'insert' )
+            ->once()
+            ->andReturnUsing(
+                function ( $table, $row ) use ( &$logged ) {
+                    $logged = $row;
+                    return true;
+                }
+            );
+
         $sequence = $this->sequence_with_unrouted_edge( 'publish' );
         $sequence->shouldReceive( 'is_transition_allowed' )->andReturn( true );
-        $sequence->shouldReceive( 'get_transition' )->andReturn( array() );
+        $sequence->shouldReceive( 'get_transition' )->andReturn( array( 'allowed_roles' => array( 'legal' ) ) );
         $sequence->shouldReceive( 'can_user_transition' )->andReturn( false );
 
         $result = $this->gated_status_manager( $sequence )->transition( 42, 'review' );
 
         $this->assertInstanceOf( 'WP_Error', $result );
         $this->assertSame( 'forbidden_transition', $result->get_error_code() );
+
+        $this->assertSame( 'transition_blocked', $logged['event_type'] );
+        $this->assertSame( 42, $logged['post_id'] );
+        $this->assertSame( 5, $logged['actor_id'] );
+
+        $data = json_decode( $logged['event_data'], true );
+        $this->assertSame( 'forbidden_transition', $data['code'] );
+        $this->assertSame( 'ai_desk', $data['from_status'] );
+        $this->assertSame( 'review', $data['to_status'] );
+        $this->assertSame( array( 'editor' ), $data['actor_roles'] );
+        $this->assertSame( array( 'legal' ), $data['allowed_roles'] );
+        $this->assertSame(
+            array(
+                'editor' => 'Editor',
+                'legal'  => 'Legal',
+            ),
+            $data['role_names']
+        );
     }
 
     /** Confirming an agent's warning decision cannot waive a required check. */
