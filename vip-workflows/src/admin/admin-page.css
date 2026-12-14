@@ -73,7 +73,7 @@ body:has( .vip-workflows-admin-page ) {
 /* ============================================================================
    wp-admin typography reset (defer to the DS cascade layer)
    ----------------------------------------------------------------------------
-   @wordpress/ui components style themselves inside `@layer wp-ui-components`
+   @wordpress/ui components style themselves inside `@layer wp-ui.components`
    (e.g. Text's `.body-sm` sets font-family/size/line-height/weight there).
    wp-admin's common.css styles the bare flow tags — `p`, `.wrap h1`, … — with
    UNLAYERED rules, and an unlayered *normal* declaration beats *any* layered
@@ -115,7 +115,7 @@ body:has( .vip-workflows-admin-page ) {
 	:where( p, h1, h2, h3, h4, h5, h6 ):where(
 		:not( .description, .notice, .notice * )
 	) {
-	font: revert-layer; /* not raw type styling: reverts to the DS @layer wp-ui-components value over wp-admin globals */
+	font: revert-layer; /* not raw type styling: reverts to the DS @layer wp-ui.components value over wp-admin globals */
 	margin: 0; /* not spacing between siblings: strips the margin wp-admin injects onto a margin-free DS component */
 }
 

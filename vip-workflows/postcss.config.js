@@ -13,7 +13,7 @@
 module.exports = {
 	plugins: [
 		...require( '@wordpress/postcss-plugins-preset' ),
-		require( '@wordpress/theme/postcss-plugins/postcss-ds-token-fallbacks' )
+		require( '@wordpress/theme-build-tools/postcss-plugins/postcss-ds-token-fallbacks' )
 			.default,
 		// A project-level postcss.config.js replaces the @wordpress/scripts
 		// defaults entirely, including the production cssnano pass — restore
