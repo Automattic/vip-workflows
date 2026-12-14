@@ -423,6 +423,8 @@ class WorkflowControllerTest extends TestCase
         $status_manager->shouldReceive( 'get_current_status' )->with( 42 )->andReturn( $current_status );
         $status_manager->shouldReceive( 'get_available_transitions' )->with( 42 )->andReturn( array() );
         $status_manager->shouldReceive( 'has_pending_agent_job' )->with( 42, $current_status['key'] ?? '' )->andReturn( $agent_pending );
+        // No stage change on record, so the payload carries no agent note.
+        $status_manager->shouldReceive( 'get_transition_history' )->andReturn( array() );
         // An enrolled post is offered the sequences it could move to as well:
         // the editor sidebar draws its workflow as a picker, and re-assignment
         // is a real operation the payload has to describe.
@@ -703,6 +705,7 @@ class WorkflowControllerTest extends TestCase
         $status_manager->shouldReceive( 'get_sequence_for_post' )->with( 42 )->andReturn( null );
         $status_manager->shouldReceive( 'has_dangling_sequence' )->with( 42 )->andReturn( false );
         $status_manager->shouldReceive( 'get_available_sequences_for_post' )->with( 42 )->andReturn( array( array( 'id' => 7, 'name' => 'News' ) ) );
+        $status_manager->shouldReceive( 'get_transition_history' )->andReturn( array() );
 
         $request  = $this->create_mock_request( array( 'id' => 42 ) );
         $response = $this->with_status_manager(
@@ -744,6 +747,7 @@ class WorkflowControllerTest extends TestCase
         $status_manager->shouldReceive( 'get_sequence_for_post' )->with( 42 )->andReturn( null );
         $status_manager->shouldReceive( 'has_dangling_sequence' )->with( 42 )->andReturn( false );
         $status_manager->shouldReceive( 'get_available_sequences_for_post' )->with( 42 )->andReturn( array( array( 'id' => 7, 'name' => 'News' ) ) );
+        $status_manager->shouldReceive( 'get_transition_history' )->andReturn( array() );
         $status_manager->shouldReceive( 'status_to_region' )->with( 'pending' )->andReturn( 'pending' );
 
         $request  = $this->create_mock_request( array( 'id' => 42 ) );

@@ -64,6 +64,56 @@ async function createAgentlessSequence( requestUtils ) {
 }
 
 /**
+ * Create a sequence whose AI stage already routes two outcomes: pass to
+ * Review, and error to an Escalation stage nothing else needs.
+ *
+ * @param {import('@wordpress/e2e-test-utils-playwright').RequestUtils} requestUtils
+ * @return {Promise<Object>} Created sequence record.
+ */
+async function createRoutedAgentSequence( requestUtils ) {
+	return requestUtils.rest( {
+		path: '/vip-workflows/v1/sequences',
+		method: 'POST',
+		data: {
+			name: `E2E AI Stage Delete ${ Date.now() }`,
+			type: 'workflow',
+			status: 'active',
+			post_types: [ 'post' ],
+			statuses: [
+				{
+					key: 'draft',
+					label: 'Draft',
+					transitions: [ { to: 'copy_desk', label: 'Send to desk' } ],
+				},
+				{
+					key: 'copy_desk',
+					label: 'Copy Desk',
+					transitions: [
+						{ to: 'review', label: 'Advance to Review' },
+						{ to: 'escalation', label: 'Escalate' },
+					],
+					agent: {
+						ability_id: 'workflow-agent-copy-edit/copy-edit',
+						routing: { pass: 'review', error: 'escalation' },
+					},
+				},
+				{
+					key: 'escalation',
+					label: 'Escalation',
+					transitions: [ { to: 'review', label: 'Resolve' } ],
+				},
+				{
+					key: 'review',
+					label: 'Review',
+					is_terminal: true,
+					transitions: [],
+				},
+			],
+		},
+	} );
+}
+
+/**
  * Open a sequence in the graph editor from the sequences list.
  *
  * @param {import('@wordpress/e2e-test-utils-playwright').Admin} admin
@@ -288,5 +338,64 @@ test.describe( 'VIP Workflows — graph editor AI stage config', () => {
 				'.wf-stage-node__handle--outcome.is-routed'
 			)
 		).toHaveCount( 3 );
+	} );
+
+	test( 'delete a stage an outcome routes to — the route goes with it and the sequence saves', async ( {
+		admin,
+		page,
+		requestUtils,
+	} ) => {
+		const bp = await createRoutedAgentSequence( requestUtils );
+		sequenceId = bp.id;
+
+		await openEditor( admin, page, bp.name );
+
+		await stageNode( page, 'Copy Desk' ).click();
+		await expect( routeRow( page, 'error' ) ).toContainText( 'Escalation' );
+
+		// Delete the stage the error outcome leads to, from its own menu.
+		await stageNode( page, 'Escalation' ).click( { button: 'right' } );
+		await page.getByRole( 'menuitem', { name: 'Delete stage' } ).click();
+		await expect( stageNode( page, 'Escalation' ) ).toHaveCount( 0 );
+
+		// The route went with the stage. The AI stage reads the outcome as
+		// unrouted, the other route is untouched, and nothing about a missing
+		// stage is left on it to stop the save.
+		const node = stageNode( page, 'Copy Desk' );
+		await node.click();
+		await expect( routeRow( page, 'error' ) ).not.toContainText(
+			'Escalation'
+		);
+		await expect( routeRow( page, 'pass' ) ).toContainText( 'Review' );
+		await expect(
+			node.locator( '.wf-stage-node__handle--outcome.is-routed' )
+		).toHaveCount( 1 );
+		await expect(
+			page.getByText( 'points to a stage that doesn’t exist' )
+		).toHaveCount( 0 );
+
+		await page.getByRole( 'button', { name: 'Save' } ).click();
+
+		// Saved: the stage is gone from the stored sequence, and so is the
+		// route and the transition that led to it.
+		await expect
+			.poll( async () => {
+				const saved = await requestUtils.rest( {
+					path: `/vip-workflows/v1/sequences/${ sequenceId }`,
+				} );
+				return saved.config?.statuses?.map( ( s ) => s.key );
+			} )
+			.toEqual( [ 'draft', 'copy_desk', 'review' ] );
+
+		const updated = await requestUtils.rest( {
+			path: `/vip-workflows/v1/sequences/${ sequenceId }`,
+		} );
+		const copyDesk = updated.config.statuses.find(
+			( s ) => s.key === 'copy_desk'
+		);
+		expect( copyDesk.agent.routing ).toEqual( { pass: 'review' } );
+		expect( copyDesk.transitions.map( ( t ) => t.to ) ).toEqual( [
+			'review',
+		] );
 	} );
 } );

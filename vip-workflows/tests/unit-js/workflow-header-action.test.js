@@ -123,6 +123,7 @@ function setCoreEditor( patch ) {
 
 const createErrorNotice = jest.fn( () => ( { type: 'NOOP' } ) );
 const createInfoNotice = jest.fn( () => ( { type: 'NOOP' } ) );
+const removeNotice = jest.fn( () => ( { type: 'NOOP' } ) );
 
 register(
 	createReduxStore( 'core/notices', {
@@ -131,7 +132,7 @@ register(
 			createSuccessNotice: () => ( { type: 'NOOP' } ),
 			createErrorNotice,
 			createInfoNotice,
-			removeNotice: () => ( { type: 'NOOP' } ),
+			removeNotice,
 		},
 	} )
 );
@@ -355,6 +356,7 @@ describe( 'WorkflowHeaderAction', () => {
 		savePost.mockClear();
 		createErrorNotice.mockClear();
 		createInfoNotice.mockClear();
+		removeNotice.mockClear();
 		speak.mockClear();
 		setCoreEditor( CORE_EDITOR );
 		document.body.classList.remove( REPLACES_PUBLISH_CLASS );
@@ -495,6 +497,43 @@ describe( 'WorkflowHeaderAction', () => {
 	 * transition — but the header must not vanish: the stage's one way out,
 	 * back where the post came from, takes the main half.
 	 */
+	/**
+	 * A held answer is not a status payload. The server never holds a
+	 * transition without warnings today, but if it ever did there would be
+	 * nothing to ask and nothing to adopt: the flow re-reads the post, as it
+	 * already does for a Go back held the same way.
+	 */
+	it( 'does not take a held answer with no warnings as the post’s status', async () => {
+		await renderHeader( statusResponse(), () =>
+			Promise.resolve( { warnings_pending: true, soft_warnings: [] } )
+		);
+		await screen.findByRole( 'button', { name: 'Send to Review' } );
+
+		const statusReads = () =>
+			apiFetch.mock.calls.filter(
+				( [ { path, method } ] ) =>
+					path === STATUS_PATH && 'POST' !== method
+			).length;
+		const readsBefore = statusReads();
+
+		await pressSendToReview();
+
+		await waitFor( () => expect( transitionPosts() ).toHaveLength( 1 ) );
+		// The post is read again, and no question is asked.
+		await waitFor( () =>
+			expect( statusReads() ).toBeGreaterThan( readsBefore )
+		);
+		expect( screen.queryByRole( 'dialog' ) ).not.toBeInTheDocument();
+
+		// The editor still shows what the server last said about the post:
+		// the move is offered again, and the button is no longer busy.
+		const button = await screen.findByRole( 'button', {
+			name: 'Send to Review',
+		} );
+		expect( button ).toBeEnabled();
+		expect( button ).not.toHaveClass( 'is-busy' );
+	} );
+
 	it( 'offers Go back when the stage agent failed', async () => {
 		const failed = statusResponse( {
 			transitions: [],
@@ -2021,6 +2060,92 @@ describe( 'WorkflowHeaderAction', () => {
 		} finally {
 			jest.useRealTimers();
 		}
+	} );
+
+	/**
+	 * A stage agent that sends a post back leaves its reason as the move's
+	 * comment, which only the history shows. The post otherwise looks as it
+	 * did, so the next person to open it is told why it is where it is, in an
+	 * editor notice that needs no panel open.
+	 */
+	describe( 'the note a stage agent left with its move', () => {
+		const AGENT_NOTE = {
+			ability_id: 'workflow-agent-copy-edit/copy-edit',
+			label: 'Copy edit',
+			outcome: 'fail',
+			from_label: 'Copy desk',
+			comment:
+				'The edit was larger than a copy edit: it changed 19% of the words (limit 15%).',
+			created_at: '2026-12-03 12:00:00',
+		};
+		const NOTICE_ID = 'vip-workflows-agent-note';
+
+		it( 'tells the person why the agent moved the post here', async () => {
+			await renderHeader( statusResponse( { agent_note: AGENT_NOTE } ) );
+
+			await waitFor( () =>
+				expect( createInfoNotice ).toHaveBeenCalledWith(
+					'Copy edit moved this post here: The edit was larger than a copy edit: it changed 19% of the words (limit 15%).',
+					expect.objectContaining( {
+						id: NOTICE_ID,
+						isDismissible: true,
+					} )
+				)
+			);
+		} );
+
+		it( 'names no agent it cannot name', async () => {
+			await renderHeader(
+				statusResponse( {
+					agent_note: { ...AGENT_NOTE, label: '' },
+				} )
+			);
+
+			await waitFor( () =>
+				expect( createInfoNotice ).toHaveBeenCalledWith(
+					'An AI agent moved this post here: The edit was larger than a copy edit: it changed 19% of the words (limit 15%).',
+					expect.objectContaining( { id: NOTICE_ID } )
+				)
+			);
+		} );
+
+		it( 'says it once, however often the status is read', async () => {
+			await renderHeader( statusResponse( { agent_note: AGENT_NOTE } ) );
+			await waitFor( () =>
+				expect( createInfoNotice ).toHaveBeenCalledTimes( 1 )
+			);
+
+			await act( async () => {
+				dispatch( STORE_NAME ).receiveWorkflowStatus(
+					statusResponse( { agent_note: { ...AGENT_NOTE } } )
+				);
+			} );
+
+			expect( createInfoNotice ).toHaveBeenCalledTimes( 1 );
+		} );
+
+		it( 'takes the notice down once the post has moved on', async () => {
+			await renderHeader( statusResponse( { agent_note: AGENT_NOTE } ) );
+			await waitFor( () =>
+				expect( createInfoNotice ).toHaveBeenCalledTimes( 1 )
+			);
+			removeNotice.mockClear();
+
+			await act( async () => {
+				dispatch( STORE_NAME ).receiveWorkflowStatus(
+					statusResponse( { agent_note: null } )
+				);
+			} );
+
+			expect( removeNotice ).toHaveBeenCalledWith( NOTICE_ID );
+		} );
+
+		it( 'says nothing when there is no note', async () => {
+			await renderHeader( statusResponse( { agent_note: null } ) );
+			await act( async () => {} );
+
+			expect( createInfoNotice ).not.toHaveBeenCalled();
+		} );
 	} );
 
 	/**

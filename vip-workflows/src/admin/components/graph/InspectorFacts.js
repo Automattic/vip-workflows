@@ -57,7 +57,7 @@ export function InfoTip( { about, children } ) {
 				     canvas and a tooltip to its right would open off-screen. */ }
 				<Tooltip.Popup
 					className="wf-inspector-infotip__popup"
-					side="left"
+					positioner={ <Tooltip.Positioner side="left" /> }
 				>
 					{ children }
 				</Tooltip.Popup>

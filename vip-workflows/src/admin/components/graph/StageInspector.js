@@ -590,10 +590,10 @@ export default function StageInspector( {
 	// is asked to look at it before the repair collapses one.
 	//
 	// An outcome routed at a stage with no transition to travel on claims
-	// nothing: deleting a stage drops the transitions aimed at it but leaves
-	// the routing that named it, and a row selecting a transition that isn't
-	// there would be a control that does nothing — so that row stays a plain
-	// read-out, and the node carries the matching warning.
+	// nothing. Stored or imported data can hold one: a routing that names a
+	// stage the transitions no longer reach. A row selecting a transition that
+	// isn't there would be a control that does nothing — so that row stays a
+	// plain read-out, and the node carries the matching Save blocker.
 	//
 	// The transitions left listed include disabled and dangling ones by
 	// design: a transition no outcome claims is still configured, and for one

@@ -352,3 +352,60 @@ describe( 'sequence events', () => {
 		).toBe( 'Sequence updated, now 5 stages' );
 	} );
 } );
+
+describe( 'eventDescription for a transition refused for the user’s role', () => {
+	const refusal = ( overrides = {} ) => ( {
+		from_status: 'status_2',
+		to_status: 'status_3',
+		from_label: 'Legal review',
+		to_label: 'Approved',
+		reason: 'Sorry, you are not allowed to make this transition.',
+		code: 'forbidden_transition',
+		actor_roles: [ 'author' ],
+		allowed_roles: [ 'editor', 'legal' ],
+		role_names: { author: 'Author', editor: 'Editor', legal: 'Legal' },
+		hard_failures: [],
+		soft_warnings: [],
+		...overrides,
+	} );
+
+	it( 'names the roles on both sides, not the sentence the user was shown', () => {
+		expect( describeEvent( 'transition_blocked', refusal() ) ).toBe(
+			'Transition from Legal review to Approved was blocked: role not allowed (user has Author; transition allows Editor, Legal)'
+		);
+	} );
+
+	it( 'falls back to the slug for a role with no recorded name', () => {
+		expect(
+			describeEvent(
+				'transition_blocked',
+				refusal( { role_names: { editor: 'Editor' } } )
+			)
+		).toBe(
+			'Transition from Legal review to Approved was blocked: role not allowed (user has author; transition allows Editor, legal)'
+		);
+	} );
+
+	it( 'says so when the user holds no role', () => {
+		expect(
+			describeEvent(
+				'transition_blocked',
+				refusal( { actor_roles: [] } )
+			)
+		).toBe(
+			'Transition from Legal review to Approved was blocked: role not allowed (user has no role; transition allows Editor, Legal)'
+		);
+	} );
+
+	it( 'leaves every other blocked transition with its own reason', () => {
+		expect(
+			describeEvent( 'transition_blocked', {
+				from_label: 'Legal review',
+				to_label: 'Approved',
+				reason: 'Required fields are empty: Byline',
+			} )
+		).toBe(
+			'Transition from Legal review to Approved was blocked: Required fields are empty: Byline'
+		);
+	} );
+} );
