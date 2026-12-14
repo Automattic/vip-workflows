@@ -63,16 +63,18 @@ class CopyStandardTest extends PHPUnitTestCase
         'What the assignment names:',
         // AI-stage publish-boundary notice, worded in review and kept verbatim.
         'This stage is run by an agent, and Sequence settings don’t allow AI stages',
+        // The question before a move leaves unsaved edits behind an agent's
+        // newer version. It has to say how to keep them. Worded in review.
+        'A recent AI agent run updated this post after you opened it',
     );
 
     /**
      * Strings that keep `please` by design, by the start of the string. The
-     * AI-stage publish-boundary notices were worded in review and are kept
+     * AI-stage publish-boundary notice was worded in review and is kept
      * verbatim.
      */
     private const PLEASE_EXEMPT = array(
-        'Sequence settings do not allow AI stages to publish, please route the',
-        '%s publishes, which is prevented by Sequence settings, please reroute.',
+        'AI stages cannot publish content, please reroute or allow AI stage',
     );
 
     /**

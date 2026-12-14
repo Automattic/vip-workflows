@@ -128,6 +128,12 @@ function OutcomeMark( { outcome } ) {
  *                                         panel's Go back action, and an empty
  *                                         rail would misread as a
  *                                         role-filtered stage.
+ * @param {?Object}  props.agentHeld       The move a run was stopped on at the
+ *                                         publish boundary ({to, outcome}).
+ *                                         It is offered with the stage's other
+ *                                         routed moves, and wears the mark of
+ *                                         the outcome that chose it so a
+ *                                         person can tell which one that was.
  * @param {?Object}  props.agentLastRun    The last resolved agent run
  *                                         ({stage_key, outcome, to}), when
  *                                         the server supplies it.
@@ -154,6 +160,7 @@ export function TransitionRail( {
 	allStatuses,
 	agentPending,
 	agentFailed,
+	agentHeld,
 	agentLastRun,
 	transitioning,
 	transitioningTo,
@@ -285,7 +292,8 @@ export function TransitionRail( {
 	// A failure whose exits are withheld (the server released nothing because
 	// the panel's Go back action is the way out) keeps the routed outcomes on
 	// screen, disabled. Only when the failure DID release transitions (no
-	// resolvable origin) does the rail render them as live buttons below.
+	// resolvable origin, or a move held at the publish boundary) does the rail
+	// render them as live buttons below.
 	const holdFailedOutcomes =
 		! showAgent && Boolean( agentFailed ) && ! transitions?.length;
 	const isEnd =
@@ -430,6 +438,14 @@ export function TransitionRail( {
 			const isLocked = Boolean( t._locked );
 			const isBusy = transitioningTo === t.to;
 
+			// The move a run was stopped on at the publish boundary: the same
+			// button as any other exit, with the glyph of the outcome that
+			// chose it and one line saying what the glyph means.
+			const isHeld =
+				agentHeld?.to === t.to &&
+				Boolean( OUTCOME_ICONS[ agentHeld.outcome ] );
+			const heldHelpId = isHeld ? `${ labelId }-held` : undefined;
+
 			return (
 				<div className="vip-workflows-rail__group" key={ t.to }>
 					<Button
@@ -444,9 +460,28 @@ export function TransitionRail( {
 						isBusy={ isBusy }
 						disabled={ isLocked || ( transitioning && ! isBusy ) }
 						accessibleWhenDisabled
+						icon={
+							isHeld ? (
+								<OutcomeMark outcome={ agentHeld.outcome } />
+							) : undefined
+						}
+						aria-describedby={ heldHelpId }
 					>
 						{ t.label }
 					</Button>
+					{ isHeld && (
+						<Text
+							id={ heldHelpId }
+							variant="body-sm"
+							render={ <p /> }
+							className="vip-workflows-rail__help"
+						>
+							{ __(
+								'The AI agent chose this move.',
+								'vip-workflows'
+							) }
+						</Text>
+					) }
 					{ isLocked && t._locked_reason && (
 						<Text
 							variant="body-sm"
