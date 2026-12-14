@@ -1165,6 +1165,11 @@ class StatusManager {
 		// go-live would go unsent.
 		// Scheduled `future` is left alone: it is an overlay a post can hold at
 		// any stage, and a crossing that commits it is no go-live either way.
+		//
+		// This cannot tell that race from a post that was already live at a
+		// stage outside the target region, such as one WordPress published
+		// while its sequence had no publish stage. That post gets a second
+		// go-live when it is moved in (a SPEC footgun).
 		if ( $from_region !== $to_region && $previous_status === $to_region ) {
 			$previous_status = $from_region;
 		}

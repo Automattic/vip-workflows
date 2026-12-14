@@ -956,7 +956,7 @@ flowchart TD
 
 **Always true**
 
-- A go-live sends exactly one message per publish, whichever path caused it.
+- A go-live sends exactly one message per publish, whichever path caused it, except for a post moved into the publish region while already published (see Footguns).
 - Notifications are queued after the move is saved, never sent during the request, and can't refuse or undo a transition.
 - Each routing key has to match an event ID the dispatcher actually sends. A key that doesn't match is silently never used. → `get_event_types()`
 
@@ -966,6 +966,7 @@ flowchart TD
 - **A custom channel that throws marks its job failed in Scheduled Actions.** The move and its request are unaffected.
 - **Email can look set up when it sends to nobody.** With no email settings saved, the Email channel reports itself configured but has no recipients. "Notify admins" emails every administrator, with one `wp_mail()` call each.
 - **Two moves inside 60 seconds send one message.** For the same post, event and channel, the second message in that window is dropped.
+- **A post already published outside the publish region goes live twice.** A move into the publish region cannot tell a concurrent publish from a post that was live before, so a post that is already published at a stage outside that region, as after WordPress published it while its sequence had no publish stage, gets one more go-live when it is moved in.
 
 **Code**
 
