@@ -395,8 +395,10 @@ export function eventDescription( event ) {
 			return __( 'Sequence deactivated', 'vip-workflows' );
 
 		// The nightly prune. Counts are the whole story when it worked; when a
-		// DELETE failed the count is null and the error is what a reader needs,
-		// so say that instead of printing "0 deleted" over a broken run.
+		// DELETE failed, the error is what a reader needs, so say that instead
+		// of printing a count over a broken run. A run that stopped at its
+		// budget says so: the rest is a follow-up's, and a reader watching a
+		// backlog go down should know this is not the end.
 		case 'maintenance.cleanup': {
 			if ( eventData.errors?.length ) {
 				return sprintf(
@@ -409,6 +411,19 @@ export function eventDescription( event ) {
 			const deleted =
 				( eventData.ability_results_deleted ?? 0 ) +
 				( eventData.events_deleted ?? 0 );
+
+			if ( eventData.more_remaining ) {
+				return sprintf(
+					/* translators: %d: number of expired rows deleted. */
+					_n(
+						'Cleanup removed %d expired row. More are queued.',
+						'Cleanup removed %d expired rows. More are queued.',
+						deleted,
+						'vip-workflows'
+					),
+					deleted
+				);
+			}
 
 			return sprintf(
 				/* translators: %d: number of expired rows deleted. */
