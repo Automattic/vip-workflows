@@ -9,7 +9,7 @@
 import { Modal, Button, Icon, Notice } from '@wordpress/components';
 import { isSafeUrl } from '../../common/safe-url';
 import { Badge, Link, Stack, Text } from '@wordpress/ui';
-import { published, cancelCircleFilled } from '@wordpress/icons';
+import { published, error as errorIcon } from '@wordpress/icons';
 import { __ } from '@wordpress/i18n';
 
 import { ModalActions } from '../../common/ModalActions';
@@ -232,7 +232,7 @@ export function CheckResultsModal( {
 														icon={
 															isPass
 																? published
-																: cancelCircleFilled
+																: errorIcon
 														}
 														size={ 20 }
 													/>

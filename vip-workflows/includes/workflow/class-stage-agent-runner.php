@@ -35,6 +35,10 @@ class StageAgentRunner implements ModuleInterface {
 	 * before it existed simply lack it, and the failed state degrades to
 	 * offering the stage's routed transitions instead.
 	 *
+	 * A failed marker written for a publication hold also carries `held`:
+	 * [ to_status, outcome, comment ], the move the run chose and could not
+	 * make. See publication_hold().
+	 *
 	 * @var string
 	 */
 	public const JOB_META = '_vip_workflows_agent_job';
@@ -1224,8 +1228,8 @@ class StageAgentRunner implements ModuleInterface {
 	 * sequence opts in with `allow_agent_publish`. A move that starts on that side
 	 * publishes nothing new and is not held. The one rule the runner stops on
 	 * (publication_hold) and StatusManager withholds the route from people on
-	 * (agent_routed_targets), so the sequence editor's disabled edge, the offered
-	 * transitions and the run agree.
+	 * while the agent owns the stage (agent_routed_targets), so the sequence
+	 * editor's disabled edge, the offered transitions and the run agree.
 	 *
 	 * @param  Sequence $sequence Sequence the stages belong to.
 	 * @param  string   $from_key The AI stage.
@@ -1351,10 +1355,10 @@ class StageAgentRunner implements ModuleInterface {
 			);
 		}
 
-		// Points at the sequence, not at a manual move: a held route is withheld
-		// from people while the agent owns the stage
-		// (StatusManager::agent_routed_targets), so "transition it yourself" named
-		// something nobody could reach.
+		// Says what stopped the run, and nothing about who acts next: the held
+		// route is handed to people (StatusManager::get_agent_held_route), but
+		// only the ones the transition's own rules let through, and everyone
+		// who opens the post reads this. The editor says the move is a person's.
 		//
 		// An errored run did not complete, and saying it did hides the failure
 		// the editor has to fix. It gets its own message, carrying the error the
@@ -1416,8 +1420,9 @@ class StageAgentRunner implements ModuleInterface {
 	 * @param string $from_stage Stage the post entered from, kept for a fail-in-place fallback.
 	 * @param string $comment    Audit comment for the exit transition: the error message on an error-routed run,
 	 *                           the sanitized summary on a `fail` verdict (see fail_summary()), '' otherwise.
-	 *                           The publication hold below takes only the error register; a held, refused or
-	 *                           abandoned exit fails in place with its own message and drops a fail summary.
+	 *                           The publication hold's message takes only the error register; the held move
+	 *                           keeps the comment for the person who makes it. A refused or abandoned exit
+	 *                           fails in place with its own message and drops a fail summary.
 	 * @param array  $run        Telemetry details for the run. See run_stage_agent().
 	 * @param string $error_code Machine-readable cause on an error-routed run, '' otherwise.
 	 */
@@ -1429,7 +1434,19 @@ class StageAgentRunner implements ModuleInterface {
 		// publishing stage must not be the cheap way around the boundary.
 		$hold = $this->publication_hold( $post_id, $stage_key, $target, $outcome, $error_code, 'error' === $outcome ? $comment : '' );
 		if ( null !== $hold ) {
-			$this->fail_in_place( $post_id, $stage_key, $ability_id, $hold['message'], $from_stage, array_merge( $run, array( 'stop_reason' => $hold['reason'] ) ) );
+			// A route the policy held is a decision the run made and a person
+			// takes over: the marker keeps where the post was going, on which
+			// outcome and with what comment. The other two holds have nothing
+			// for a person to complete — no workflow, or a sequence to repair.
+			$held = 'publish_held' === $hold['reason']
+				? array(
+					'to_status' => $target,
+					'outcome'   => $outcome,
+					'comment'   => $comment,
+				)
+				: array();
+
+			$this->fail_in_place( $post_id, $stage_key, $ability_id, $hold['message'], $from_stage, array_merge( $run, array( 'stop_reason' => $hold['reason'] ) ), '', $held );
 			return;
 		}
 
@@ -1593,7 +1610,10 @@ class StageAgentRunner implements ModuleInterface {
 	 * action: go back to `from_stage` (StatusManager::revert_failed_agent_stage).
 	 * When no origin is recorded — a marker predating `from_stage`, or one whose
 	 * stage the sequence no longer defines — the stage's routed transitions are
-	 * offered instead, so a failed agent never strands the post.
+	 * offered instead, so a failed agent never strands the post. They are also
+	 * offered, beside the way back, when the run stopped on a publication hold:
+	 * `$held` names the move it could not make, and a person makes it instead
+	 * (StatusManager::get_agent_held_route).
 	 *
 	 * @param int    $post_id    Post ID.
 	 * @param string $stage_key  Stage the agent ran in.
@@ -1602,8 +1622,9 @@ class StageAgentRunner implements ModuleInterface {
 	 * @param string $from_stage Stage the post entered from ('' when unknown).
 	 * @param array  $run        Telemetry details for the run, including why it stopped.
 	 * @param string $error_code Machine-readable cause (WP_Error code or exception class), for logs.
+	 * @param array  $held       The move a publication hold stopped: to_status, outcome and comment. Empty otherwise.
 	 */
-	private function fail_in_place( int $post_id, string $stage_key, string $ability_id, string $message, string $from_stage = '', array $run = array(), string $error_code = '' ): void {
+	private function fail_in_place( int $post_id, string $stage_key, string $ability_id, string $message, string $from_stage = '', array $run = array(), string $error_code = '', array $held = array() ): void {
 		// Identifiers only. The message is free-form text from an extension, a
 		// provider or a WP_Error and may carry secrets or line breaks; it stays
 		// in the job marker for the editor, not in the server log.
@@ -1638,18 +1659,19 @@ class StageAgentRunner implements ModuleInterface {
 			return;
 		}
 
-		update_post_meta(
-			$post_id,
-			self::JOB_META,
-			array(
-				'stage_key'  => $stage_key,
-				'ability_id' => $ability_id,
-				'status'     => 'failed',
-				'error'      => $message,
-				'failed_at'  => current_time( 'mysql' ),
-				'from_stage' => $from_stage,
-			)
+		$marker = array(
+			'stage_key'  => $stage_key,
+			'ability_id' => $ability_id,
+			'status'     => 'failed',
+			'error'      => $message,
+			'failed_at'  => current_time( 'mysql' ),
+			'from_stage' => $from_stage,
 		);
+		if ( ! empty( $held ) ) {
+			$marker['held'] = $held;
+		}
+
+		update_post_meta( $post_id, self::JOB_META, $marker );
 
 		do_action( 'vip_workflows_agent_failed', $post_id, $ability_id, $message );
 
