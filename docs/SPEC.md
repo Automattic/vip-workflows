@@ -704,7 +704,7 @@ flowchart LR
 
 - The workflow writes a post's status in one place only, and only when a transition's two stages are in different regions. A move inside a region never changes the status. → `StatusManager::commit_post_status()`
 - The stage meta is the authority for a post's stage. No code may work out the stage from the post's status.
-- The stage write in a transition is a compare-and-swap against the stage the transition was checked from. A lost race returns an error and puts back the previous status if one was written.
+- The stage write in a transition is conditional on the stage the transition was checked from, and a crossing re-checks the stage and reads the status just before it writes the status. If the stage or status read before the write fails, or the status read finds no status, it writes nothing and returns 500, even for a post deleted mid-move. A lost race returns 409. It puts back the status the post held just before its write unless, when it reads them again, the post holds a different status or the stored stage is in the region of the status this move wrote. These checks aren't atomic (see Footguns).
 - The workflow reconciles status changes made outside it. Only the publish guard refuses one: a crossing of the publish boundary, or a reseat the user couldn't take as a transition (see Publish boundary). Scheduled and trash never reseat.
 - Assigning a sequence never writes a status and seats the post only at a region entry stage. Replacing or re-seating a post's existing sequence is limited to the bypass list; a first assignment is not. That limit is checked before the target sequence and its stages, so a user outside the list gets the 403 naming who to ask, not a 400 about a stage.
 - Every config write (REST, MCP, import, activation, migration replay) passes through the one gate. A new validation rule there needs a schema migration that replays stored rows. → `Sequence::prepare_config_for_write()`
@@ -721,6 +721,7 @@ flowchart LR
 - **Import skips the config builder.** Labels, allowed roles, notifications and required tools on transitions are stored exactly as given in the file, checked only by the write gate. Import needs `manage_options`.
 - **Required metadata doesn't hold back a status change from outside the workflow.** A scheduled post going live, or a Quick Edit to Published, reseats the post with required fields still empty.
 - **MCP callers see only the message when a write would strand posts.** The MCP adapter reduces an ability's `WP_Error` to its message text, so the code and the post list in the 409's data don't reach the client. The message still names the stages and the post count.
+- **The stage re-check narrows a race but doesn't close it.** A winner can land after the re-check, so a losing transition can still write `publish` and fire WordPress and third-party publish hooks before its status is put back. The status read before the write and the abort's reads aren't atomic with the writes that follow them, so another write in between can be overwritten. With three moves at once, a lost move can put back a status that another lost move wrote, which can leave the post published at a stage outside the publish region. The conditional stage write only guards an existing row: if the workflow is removed while a crossing writes its status, the write re-creates the stage and the move succeeds. On VIP, a request that has not yet written may read the stage re-check and the status before its write from a lagging replica. A lagging re-check returns a false 409; the refused move changes no post status or workflow stage and can be retried. A lagging status read can make a move that loses its race put back a status from before a recent save.
 - **The strand check and the write aren't atomic.** A post seated or moved into a stage between the check and the write can still be stranded. It recovers through "Remove from workflow", which only the bypass list can use.
 - **Only the editor makes new posts join a workflow.** Posts created over REST, WP-CLI or Quick Draft have no workflow until someone assigns one. In "require" mode they can't be published until then, except by the bypass list or WP-CLI.
 - **Phase transitions follow different rules from workflow transitions.** They don't consult the bypass list or the tool-check bypass list, and unacknowledged soft warnings return a 422 `tool_check_warnings` error instead of the 200 `warnings_pending` response workflow transitions use.
@@ -947,7 +948,7 @@ flowchart TD
 
 **How it works.** The plugin has a set of channels: one Slack channel per configured webhook, Email, and any channel an extension adds. A message reaches a channel by one of two routes.
 
-- **Go-live messages, routed site-wide.** When a workflow post goes live, the `published` event is sent to the channels the routing setting lists for it. It fires once per go-live, whether a workflow move published the post (a move that commits the published status from any other status) or WordPress published a workflow post on its own. While a workflow commit is in progress, the WordPress path stays quiet so the same publish isn't counted twice. Sent through Action Scheduler.
+- **Go-live messages, routed site-wide.** When a workflow post goes live, the `published` event is sent to the channels the routing setting lists for it. It fires once per go-live, whether a workflow move published the post (a move that commits the published status from any other status; of two moves racing to publish one post, the one whose stage write wins sends it) or WordPress published a workflow post on its own. While a workflow commit is in progress, the WordPress path stays quiet so the same publish isn't counted twice. Sent through Action Scheduler.
 - **Per-transition messages, set on the transition.** A transition can list channels to notify. Each listed channel gets a "moved from X to Y" message, or the go-live message if the move publishes the post. Queued the same way, after the move is saved.
 - **The job reads the post when it runs.** It stores the stage labels as they were at the move; the title, author and links come from the live post, and the message text is in the site language. The edit link is built without a capability check, because the runner has no user.
 - **Repeats are suppressed.** The same channel, event and post won't get a second message within 60 seconds. The window starts when the message is queued.
@@ -956,7 +957,7 @@ flowchart TD
 
 **Always true**
 
-- A go-live sends exactly one message per publish, whichever path caused it.
+- A go-live sends exactly one message per publish, whichever path caused it, except for a post moved into the publish region while already published (see Footguns).
 - Notifications are queued after the move is saved, never sent during the request, and can't refuse or undo a transition.
 - Each routing key has to match an event ID the dispatcher actually sends. A key that doesn't match is silently never used. → `get_event_types()`
 
@@ -966,6 +967,7 @@ flowchart TD
 - **A custom channel that throws marks its job failed in Scheduled Actions.** The move and its request are unaffected.
 - **"Notify admins" emails every administrator**, with one `wp_mail()` call each.
 - **Two moves inside 60 seconds send one message.** For the same post, event and channel, the second message in that window is dropped.
+- **A post already published outside the publish region goes live twice.** A move into the publish region cannot tell a concurrent publish from a post that was live before, so a post that is already published at a stage outside that region, as after WordPress published it while its sequence had no publish stage, gets one more go-live when it is moved in.
 
 **Code**
 

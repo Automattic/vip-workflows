@@ -226,12 +226,17 @@ class StatusManagerAgentGatingTest extends TestCase
     }
 
     /**
-     * Stub post + meta for a post sitting in ai_desk with the given job marker.
+     * Stub post + meta for a post sitting in ai_desk with the given job marker,
+     * including the stage and status a crossing reads from the database.
      *
      * @param mixed $job JOB_META value.
      */
     private function stub_post_in_ai_stage( $job ): void
     {
+        global $wpdb;
+        $wpdb = Mockery::mock( 'wpdb' );
+        $this->answer_pre_write_reads( $wpdb );
+
         Functions\when( 'get_post' )->justReturn( $this->create_mock_post( array( 'ID' => 42 ) ) );
         Functions\when( 'get_post_meta' )->alias(
             function ( $post_id, $key, $single = false ) use ( $job ) {

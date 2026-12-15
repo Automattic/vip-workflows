@@ -167,6 +167,7 @@ class RequiredAssignmentTransitionTest extends TestCase
             ->andReturn('assignment-read')
             ->byDefault();
         $wpdb->shouldReceive('get_results')->with('assignment-read')->andReturn(array())->byDefault();
+        $this->answer_pre_write_reads($wpdb);
         $wpdb->insert_id = 1;
         $wpdb->shouldReceive('insert')->andReturnUsing(
             function ( $table, $data ) {
