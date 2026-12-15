@@ -353,9 +353,14 @@ test.describe( 'VIP Workflows — graph editor AI stage config', () => {
 		await stageNode( page, 'Copy Desk' ).click();
 		await expect( routeRow( page, 'error' ) ).toContainText( 'Escalation' );
 
-		// Delete the stage the error outcome leads to, from its own menu.
+		// Delete the stage the error outcome leads to, from its own menu. The
+		// menu asks first.
 		await stageNode( page, 'Escalation' ).click( { button: 'right' } );
 		await page.getByRole( 'menuitem', { name: 'Delete stage' } ).click();
+		await page
+			.getByRole( 'dialog', { name: 'Delete this stage?' } )
+			.getByRole( 'button', { name: 'Delete' } )
+			.click();
 		await expect( stageNode( page, 'Escalation' ) ).toHaveCount( 0 );
 
 		// The route went with the stage. The AI stage reads the outcome as

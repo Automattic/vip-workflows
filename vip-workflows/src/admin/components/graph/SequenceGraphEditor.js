@@ -38,6 +38,7 @@ import { __, _n, sprintf } from '@wordpress/i18n';
 
 import AdminPage from '../AdminPage';
 import { useConfirm } from '../../../common/use-confirm';
+import { confirmDeleteStage } from './confirm-delete-stage';
 import { recordTracksEvent } from '../../../common/tracks';
 import { getSaveButtonLabel } from '../../utils/save-button-label';
 import GraphCanvas from './GraphCanvas';
@@ -1365,6 +1366,19 @@ export default function SequenceGraphEditor( {
 		setSelection( null );
 	};
 
+	// The stage's panel and the Stages list delete in one click, in an editor
+	// with no undo, so each asks first: the question the canvas asks for its
+	// menu and for the keyboard. Nothing is asked about a stage the delete
+	// would refuse — those controls are disabled for one already.
+	const requestDeleteStage = async ( key ) => {
+		if ( isPhase || stagePostCount( key ) > 0 || stages.length <= 1 ) {
+			return;
+		}
+		if ( await confirmDeleteStage( confirm ) ) {
+			handleDeleteStage( key );
+		}
+	};
+
 	// --- Transition (edge) mutations --------------------------------------
 
 	// The Start / End special cases (entry reassignment, terminal flag) and the
@@ -1940,7 +1954,7 @@ export default function SequenceGraphEditor( {
 				},
 		stages,
 		onStagesChange: setStages,
-		onRemoveStage: handleDeleteStage,
+		onRemoveStage: requestDeleteStage,
 		stagePostCount,
 		regions,
 		addableRegions,
@@ -2149,7 +2163,7 @@ export default function SequenceGraphEditor( {
 						toolsLoaded={ toolsLoaded }
 						availableChannels={ availableChannels }
 						onUpdateStage={ handleUpdateStage }
-						onDeleteStage={ handleDeleteStage }
+						onDeleteStage={ requestDeleteStage }
 						stagePostCount={ stagePostCount }
 						onUpdateTransition={ handleUpdateTransition }
 						onDeleteTransition={ handleDeleteTransition }
