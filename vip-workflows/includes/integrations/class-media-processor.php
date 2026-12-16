@@ -141,24 +141,28 @@ class MediaProcessor {
 	 * @return array|WP_Error Processing result or error.
 	 */
 	public function process_file( string $file_path, string $mime_type ) {
-		/*
-		 * Audio and video upload without an OpenAI key, so a keyless site's
-		 * most likely missing piece is that key. Ask about it first, so the
-		 * card names it rather than a provider setting that transcription
-		 * doesn't use.
-		 */
-		if ( self::needs_transcription( $mime_type ) && ! self::transcription_available() ) {
-			return self::transcription_key_error();
-		}
+		$needs_transcription = self::needs_transcription( $mime_type );
 
 		/*
+		 * A file is held to one of two checks, never both.
+		 *
 		 * Transcription goes to OpenAI with OpenAI's key, whatever provider the
-		 * site selected, so the selected provider's configuration is not a
-		 * reason to refuse it. Only the summary that follows uses that
-		 * provider, and transcribe_audio_video() does without one when it
-		 * can't be made.
+		 * site selected, so audio and video need that key and nothing else. They
+		 * upload without it, which makes it a keyless site's most likely missing
+		 * piece, and the card names it rather than a provider setting that
+		 * transcription doesn't use. The selected provider's configuration is
+		 * not a reason to refuse them: only the summary that follows uses that
+		 * provider, and transcribe_audio_video() does without one when it can't
+		 * be made.
+		 *
+		 * Every other type is analyzed by the selected provider, and needs it
+		 * configured.
 		 */
-		if ( ! self::needs_transcription( $mime_type ) ) {
+		if ( $needs_transcription ) {
+			if ( ! self::transcription_available() ) {
+				return self::transcription_key_error();
+			}
+		} else {
 			$config_check = $this->check_configuration();
 			if ( is_wp_error( $config_check ) ) {
 				return $config_check;
@@ -178,7 +182,7 @@ class MediaProcessor {
 			return $this->analyze_image( $file_path, $mime_type );
 		}
 
-		if ( self::needs_transcription( $mime_type ) ) {
+		if ( $needs_transcription ) {
 			return $this->transcribe_audio_video( $file_path );
 		}
 
