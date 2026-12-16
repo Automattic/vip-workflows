@@ -493,11 +493,6 @@ describe( 'WorkflowHeaderAction', () => {
 	} );
 
 	/**
-	 * A failed agent stage withholds its exits, so there is no primary
-	 * transition — but the header must not vanish: the stage's one way out,
-	 * back where the post came from, takes the main half.
-	 */
-	/**
 	 * A held answer is not a status payload. The server never holds a
 	 * transition without warnings today, but if it ever did there would be
 	 * nothing to ask and nothing to adopt: the flow re-reads the post, as it
@@ -582,6 +577,11 @@ describe( 'WorkflowHeaderAction', () => {
 		expect( runAgain ).toHaveClass( 'is-secondary' );
 	} );
 
+	/**
+	 * A failed agent stage withholds its exits, so there is no primary
+	 * transition — but the header must not vanish: the stage's one way out,
+	 * back where the post came from, takes the main half.
+	 */
 	it( 'offers Go back when the stage agent failed', async () => {
 		const failed = statusResponse( {
 			transitions: [],
