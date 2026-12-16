@@ -134,6 +134,9 @@ class Cleanup implements ModuleInterface {
 
 	/**
 	 * Schedule the nightly run, unless it is already scheduled.
+	 *
+	 * The plugin's activation calls this (`activate()` in vip-workflows.php),
+	 * and so does each admin request (`init()`).
 	 */
 	public function schedule(): void {
 		if ( ! function_exists( 'as_has_scheduled_action' ) || ! function_exists( 'as_schedule_recurring_action' ) ) {
