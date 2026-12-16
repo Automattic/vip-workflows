@@ -215,7 +215,7 @@ Retention: `vip-workflows/includes/maintenance/class-cleanup.php` runs nightly t
 **Activation, deactivation and uninstall** (`vip-workflows/vip-workflows.php`, `vip-workflows/uninstall.php`).
 
 - Activation runs `Schema::install()` and `Seeder::seed()`, which seeds roles and the Editorial Review sequence. It flushes rewrite rules except on VIP (`WPCOM_IS_VIP_ENV`).
-- Deactivation flushes rewrites except on VIP.
+- Deactivation unschedules `vip_workflows_cleanup` and `vip_workflows_cleanup_continue`, and flushes rewrites except on VIP.
 - Uninstall drops the owned tables and deletes `vip_workflows_db_version`.
 
 **Schema versioning.** `Schema::VERSION` (currently `2.28.0`) is compared with the `vip_workflows_db_version` option by `maybe_upgrade_schema()` on `init` priority 1, on every request type (REST, cron, CLI, front end). When they differ:
