@@ -145,7 +145,7 @@ GET         /vip-workflows/v1/audit-log/users
 - Hard failures detected in `StatusManager::run_transition_tools()`
 - Checks `AbilitySettings::is_hard_check($ability_id, $check_key)` for each issue
 - Also respects issue `severity` field ('error' or 'hard' = blocking)
-- Returns `WP_Error` with code `hard_check_failed` if any hard failures found
+- Returns `WP_Error` with code `tool_check_failed` if any hard failures found
 - Blocked transitions logged to `wp_vip_workflows_events` via `log_blocked_transition()`
 
 **Bypass Permissions**:
@@ -301,13 +301,13 @@ Shared REST endpoints live in `includes/api/class-utility-controller.php`:
 1. Navigate to post editor (`/wp-admin/post.php?post=123&action=edit`)
 2. Open browser console to see API calls
 3. Check Network tab for `/vip-workflows/v1/workflow/post/{id}/transition`
-4. Look for WP_Error responses with `hard_check_failed` code
+4. Look for WP_Error responses with `tool_check_failed` code
 
 **Database Queries**:
 ```sql
 -- Check blocked transitions
 SELECT * FROM wp_vip_workflows_events
-WHERE event_type = 'blocked_transition'
+WHERE event_type = 'transition_blocked'
 ORDER BY created_at DESC LIMIT 10;
 
 -- Check tool results

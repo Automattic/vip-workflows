@@ -992,7 +992,7 @@ flowchart TD
 **Always true**
 
 - Every saved stage change writes exactly one visible transition row.
-- Every move `transition()` refuses for the user's role writes exactly one `transition_blocked` row, from any surface that moves through the workflow (the editor, Kanban, My Queue, the transition ability): the user, both stages, the roles the user holds and the roles the transition allows, with each role's name as it read then. A refusal for a missing WordPress capability (`edit_post`, `publish_posts` and the like) writes none, and neither does a role refusal of a core status save or of Run again. → `StatusManager::role_refusal_details()`
+- Every move `transition()` refuses for the user's role writes exactly one `transition_blocked` row, from any surface that moves through the workflow (the editor, Kanban, My Queue, the workflow buttons in Quick Edit, the transition ability): the user, both stages, the roles the user holds and the roles the transition allows, with each role's name as it read then. A refusal for a missing WordPress capability (`edit_post`, `publish_posts` and the like) writes none, and neither does a role refusal of a core status save or of Run again. → `StatusManager::role_refusal_details()`
 - Stage labels are copied at write time, so renaming a stage never rewrites history.
 - Every sequence create, import, update, activation, deactivation and delete that changes the sequence writes exactly one row of its type, and a save that changes nothing writes none. A save that both edits and activates writes one of each.
 - Every export that returns the sequence writes exactly one `sequence.exported` row, as the user who asked for it. An export of a missing sequence, or one refused for lack of `manage_options`, writes none.

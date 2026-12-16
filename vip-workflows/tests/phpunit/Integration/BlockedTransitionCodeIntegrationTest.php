@@ -214,8 +214,9 @@ class BlockedTransitionCodeIntegrationTest extends TestCase
 	/**
 	 * Each refusal that writes a blocked-transition row.
 	 *
-	 * An editor meets the tool and the field: an administrator skips tool
-	 * checks, and an author may not publish, which is a different refusal.
+	 * An editor meets the tool and the field. An administrator meets neither:
+	 * the default bypass lists skip tool checks and required fields for that
+	 * role.
 	 *
 	 * @return array
 	 */
