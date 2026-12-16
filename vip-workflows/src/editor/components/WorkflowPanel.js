@@ -407,7 +407,7 @@ export function WorkflowPanel() {
 		can_claim: canClaim,
 		agent_pending: agentPending,
 		agent_job: agentJob,
-		agent_note: agentNote,
+		agent_exit_reason: agentExitReason,
 	} = workflow;
 
 	const agentFailed = agentJob?.status === 'failed';
@@ -580,22 +580,22 @@ export function WorkflowPanel() {
 			     its move, which only the history showed. Served for as long as
 			     the agent's move is the post's last one, so it needs no
 			     dismissing — the next move takes it away. */ }
-			{ agentNote?.comment && (
+			{ agentExitReason?.comment && (
 				<DismissibleNotice
 					status="info"
 					isDismissible={ false }
-					className="vip-workflows-panel__agent-note"
+					className="vip-workflows-panel__agent-exit-reason"
 				>
 					<Text variant="body-md" render={ <p /> }>
 						<strong>
-							{ agentNote.label
+							{ agentExitReason.label
 								? sprintf(
 										/* translators: %s: the agent's name, e.g. "Copy edit". */
 										__(
 											'%s moved this post here.',
 											'vip-workflows'
 										),
-										agentNote.label
+										agentExitReason.label
 									)
 								: __(
 										'An AI agent moved this post here.',
@@ -604,7 +604,7 @@ export function WorkflowPanel() {
 						</strong>
 					</Text>
 					<Text variant="body-sm" render={ <p /> }>
-						{ agentNote.comment }
+						{ agentExitReason.comment }
 					</Text>
 				</DismissibleNotice>
 			) }

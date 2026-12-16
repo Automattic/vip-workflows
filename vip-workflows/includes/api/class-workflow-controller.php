@@ -621,7 +621,7 @@ class WorkflowController extends WP_REST_Controller {
 				'agent_pending'       => $agent_pending,
 				'agent_job'           => $this->get_agent_job_state( $post_id, $current_status['key'] ?? '' ),
 				'agent_last_run'      => $this->get_agent_last_run( $post_id ),
-				'agent_note'          => $this->get_agent_note( $post_id, $current_status['key'] ?? '' ),
+				'agent_exit_reason'   => $this->get_agent_exit_reason( $post_id, $current_status['key'] ?? '' ),
 				'guard'               => array(
 					'current_region'  => $current_region,
 					'can_bypass'      => \VIPWorkflows\Admin\Settings::can_user_bypass_workflow( get_current_user_id() ),
@@ -890,14 +890,14 @@ class WorkflowController extends WP_REST_Controller {
 	 * It is read from the post's latest stage change, and only while that
 	 * change is the agent's own and ends at the current stage. So it is gone as
 	 * soon as anyone moves the post, and a post that returns to the same stage
-	 * later by a person's move does not get an old note back.
+	 * later by a person's move does not get an old reason back.
 	 *
 	 * @param  int    $post_id Post ID.
 	 * @param  string $stage   Current stage key.
 	 * @return array|null The agent's ability ID and label, the reason, and when:
-	 *                    what the editor shows. Null when there is no note.
+	 *                    what the editor shows. Null when there is no reason to show.
 	 */
-	private function get_agent_note( int $post_id, string $stage ): ?array {
+	private function get_agent_exit_reason( int $post_id, string $stage ): ?array {
 		$history = Plugin::get_instance()->get_status_manager()->get_transition_history( $post_id, 1 );
 		$last    = $history[0] ?? null;
 
