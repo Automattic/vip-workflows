@@ -394,8 +394,8 @@ class SsrfGuard {
 
 		$ips = array();
 		if ( function_exists( 'dns_get_record' ) ) {
-			$a    = @dns_get_record( $host, DNS_A ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- dns_get_record() warns when a host does not resolve; the result is cast with (array), so a failed lookup yields no addresses and the host is rejected.
-			$aaaa = @dns_get_record( $host, DNS_AAAA ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- dns_get_record() warns when a host does not resolve; the result is cast with (array), so a failed lookup yields no addresses and the host is rejected.
+			$a    = @dns_get_record( $host, DNS_A ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, Generic.PHP.NoSilencedErrors.Forbidden -- dns_get_record() warns when a host does not resolve; the result is cast with (array), so a failed lookup yields no addresses and the host is rejected.
+			$aaaa = @dns_get_record( $host, DNS_AAAA ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, Generic.PHP.NoSilencedErrors.Forbidden -- dns_get_record() warns when a host does not resolve; the result is cast with (array), so a failed lookup yields no addresses and the host is rejected.
 			foreach ( (array) $a as $row ) {
 				if ( ! empty( $row['ip'] ) ) {
 					$ips[] = $row['ip'];
@@ -409,7 +409,7 @@ class SsrfGuard {
 		}
 
 		if ( empty( $ips ) ) {
-			$resolved = @gethostbynamel( $host ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- gethostbynamel() warns when a host does not resolve; the result is checked with is_array(), and an unresolvable host is rejected.
+			$resolved = @gethostbynamel( $host ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, Generic.PHP.NoSilencedErrors.Forbidden -- gethostbynamel() warns when a host does not resolve; the result is checked with is_array(), and an unresolvable host is rejected.
 			if ( is_array( $resolved ) ) {
 				$ips = $resolved;
 			}

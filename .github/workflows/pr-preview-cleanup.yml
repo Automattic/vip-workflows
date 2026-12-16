@@ -1,42 +1,42 @@
 name: PR Preview - Cleanup
 
-# Deletes a closed pull request's preview zips from the ci-artifacts
-# prerelease. Publish only prunes a PR's older commits when that PR publishes
-# again, and a release holds at most 1000 assets.
+# Deletes the preview zips of pull requests that are no longer open from the
+# ci-artifacts prerelease. Publish only prunes a PR's older commits when that
+# PR publishes again, and a release holds at most 1000 assets.
 #
-# pull_request_target runs this file from the default branch and never checks
-# out pull request code.
+# Runs once a day from the default branch, and by hand with
+# `gh workflow run pr-preview-cleanup.yml`. It never checks out code. It does
+# not run when a pull request closes: pull_request_target, the event that
+# gives such a run write access, is blocked on public repositories unless an
+# Actions policy allows it.
 
 on:
-  pull_request_target:
-    types: [closed]
+  schedule:
+    - cron: '23 3 * * *'
+  workflow_dispatch:
 
-# Shares one group per pull request with "PR Preview - Publish": cleanup waits
-# for a publish run that is already in progress, then deletes what it uploaded.
-# A publish run that starts after the close sees it and uploads nothing.
+# One run at a time, so two runs never delete the same asset.
 concurrency:
-  group: pr-preview-${{ github.event.pull_request.number }}
+  group: pr-preview-cleanup
   cancel-in-progress: false
 
 permissions:
   contents: write
+  pull-requests: read
 
 jobs:
   cleanup:
     runs-on: ubuntu-latest
     steps:
-      - name: Delete preview assets
+      - name: Delete the preview assets of closed pull requests
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           set -euo pipefail
 
-          # Only the zips publish uploads: pr-<N>-<commit SHA>-<name>.zip. Other
-          # pr-<N>-* assets, such as screenshots embedded in reviews, stay.
-          if ! assets="$(gh release view ci-artifacts --json assets --jq ".assets[].name | select(test(\"^pr-${PR_NUMBER}-[0-9a-f]{40}-[A-Za-z0-9_-]+\\\\.zip$\"))" 2>error.log)"; then
-            if grep -q 'release not found' error.log; then
+          if ! release_id="$(gh api "repos/${GH_REPO}/releases/tags/ci-artifacts" --jq .id 2>error.log)"; then
+            if grep -q 'HTTP 404' error.log; then
               echo "No ci-artifacts release; nothing to clean up."
               exit 0
             fi
@@ -44,12 +44,46 @@ jobs:
             exit 1
           fi
 
+          # Only the zips publish uploads: pr-<N>-<commit SHA>-<name>.zip. Other
+          # pr-<N>-* assets, such as screenshots embedded in reviews, stay.
+          assets="$(gh api --paginate "repos/${GH_REPO}/releases/${release_id}/assets?per_page=100" \
+            --jq '.[] | select(.name | test("^pr-[0-9]+-[0-9a-f]{40}-[A-Za-z0-9_-]+\\.zip$")) | "\(.id)\t\(.name)"')"
+
           if [ -z "$assets" ]; then
-            echo "No preview assets for #${PR_NUMBER}."
+            echo "No preview assets."
             exit 0
           fi
 
-          while IFS= read -r name; do
-            echo "Deleting ${name}"
-            gh release delete-asset ci-artifacts "$name" --yes
-          done <<< "$assets"
+          # A pull request's assets go only when GitHub says it is closed or
+          # merged. One that cannot be read keeps its assets and fails the run.
+          failed=0
+          for number in $(cut -f2 <<< "$assets" | sed -E 's/^pr-([0-9]+)-.*/\1/' | sort -un); do
+            if ! state="$(gh pr view "$number" --json state --jq .state)"; then
+              echo "::error::Could not read the state of #${number}; its assets stay."
+              failed=1
+              continue
+            fi
+
+            case "$state" in
+              OPEN)
+                echo "#${number} is open; its assets stay."
+                continue
+                ;;
+              CLOSED | MERGED) ;;
+              *)
+                echo "::error::#${number} has the state '${state}'; its assets stay."
+                failed=1
+                continue
+                ;;
+            esac
+
+            while IFS=$'\t' read -r id name; do
+              echo "Deleting ${name} (#${number} is ${state})"
+              if ! gh api --method DELETE "repos/${GH_REPO}/releases/assets/${id}"; then
+                echo "::error::Could not delete ${name}."
+                failed=1
+              fi
+            done < <(awk -F'\t' -v prefix="pr-${number}-" 'index($2, prefix) == 1' <<< "$assets")
+          done
+
+          exit "$failed"

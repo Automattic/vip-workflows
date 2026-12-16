@@ -61,7 +61,7 @@ In the PR description, the **Spec changes** section names the SPEC.md sections t
 Every pull request from a branch in this repository gets a **Preview in WordPress Playground** button in its description. CI builds the core plugin from the PR, so reviewers do not need a local build. Fork pull requests are built but not published.
 
 - `PR Preview - Build` (`.github/workflows/pr-preview-build.yml`) runs `tools/playground/build-preview.sh`, which packages `vip-workflows` with `tools/package-plugin.sh`, zips the demo content, and validates `.playground/blueprint.json`.
-- `PR Preview - Publish` (`.github/workflows/pr-preview-publish.yml`) uploads the zips to the public `ci-artifacts` prerelease and adds the button. It runs from `main` as a `workflow_run`, so it does not appear in `gh pr checks`, and edits to it take effect only after merge. `PR Preview - Cleanup` deletes a PR's zips when it closes.
+- `PR Preview - Publish` (`.github/workflows/pr-preview-publish.yml`) uploads the zips to the public `ci-artifacts` prerelease and adds the button. It runs from `main` as a `workflow_run`, so it does not appear in `gh pr checks`, and edits to it take effect only after merge. `PR Preview - Cleanup` (`.github/workflows/pr-preview-cleanup.yml`) runs once a day and deletes the zips of PRs that are no longer open; `gh workflow run pr-preview-cleanup.yml` runs it at once.
 - The preview logs in as `admin` / `password`. The `editor`, `author`, and `contributor` users also use `password`, for role-specific testing. Demo posts come from `tools/vip-workflows-content.xml`. When the preview boots, `tools/playground/shift-wxr-dates.php` moves their dates by whole days so the newest post is dated today; wp-env applies the same shift.
 
 When opening a PR:
@@ -86,6 +86,8 @@ Regular cleanups, each run by hand and producing one PR with one commit per chan
 
 - **Docs cleanup:** `docs/maintenance/docs-cleanup.md`. About monthly, and after a large feature lands. It removes duplicates, fixes contradictions and drops claims that are no longer true, checked against the code on `main`. `node tools/docs-check/docs-check.mjs` counts the docs, reports broken links, and checks that `docs/SPEC.md` stays at no more than one line per 90 lines of plugin code.
 - **End-to-end test prune:** the precedent the docs cleanup copies is #181, which cut duplicate and always-skipped Playwright tests and listed what still covers each one.
+
+Dependabot pull requests are not merged on a green build alone. `docs/reference/dependency-audit.md` has the review rule: hold a version for 7 days after its publication, check its publisher and provenance, and close a pull request that moves a `@wordpress/*` package to a new major.
 
 ## Architecture
 

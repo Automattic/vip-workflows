@@ -224,12 +224,18 @@ ActionScheduler runs: vip_workflows_cleanup
     ↓
 Cleanup::run()
     ↓
-1. DELETE ability results older than 90 days
-2. DELETE workflow events older than 1 year
+1. DELETE ability results older than 90 days, 1,000 rows per statement
+2. DELETE workflow events older than 1 year, 1,000 rows per statement
+   (at most 50 statements per run, across both tables)
     ↓
-3. Write one maintenance.cleanup event to wp_vip_workflows_events
+3. If the run used all 50 statements and the last one was full, queue
+   vip_workflows_cleanup_continue 60 seconds later, which runs
+   Cleanup::run() again
+    ↓
+4. Write one maintenance.cleanup event to wp_vip_workflows_events
    (post_id NULL, actor_id 0, actor_type 'system'), carrying the row
-   counts — or the database error, when a DELETE failed
+   counts and whether more remain — or the database error, when a
+   DELETE failed
     ↓
-Admin sees the run in the Audit Log, filterable as "Cleanup Run"
+Admin sees each run in the Audit Log, filterable as "Cleanup Run"
 ```

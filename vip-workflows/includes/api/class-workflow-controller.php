@@ -621,6 +621,7 @@ class WorkflowController extends WP_REST_Controller {
 				'agent_pending'       => $agent_pending,
 				'agent_job'           => $this->get_agent_job_state( $post_id, $current_status['key'] ?? '' ),
 				'agent_last_run'      => $this->get_agent_last_run( $post_id ),
+				'agent_note'          => $this->get_agent_note( $post_id, $current_status['key'] ?? '' ),
 				'guard'               => array(
 					'current_region'  => $current_region,
 					'can_bypass'      => \VIPWorkflows\Admin\Settings::can_user_bypass_workflow( get_current_user_id() ),
@@ -678,21 +679,31 @@ class WorkflowController extends WP_REST_Controller {
 			$options['input_data'] = $input_data;
 		}
 
-		// A person can finish a warning-held agent route through this same
-		// endpoint. Capture the exact marker before transition() moves the post so
-		// a successful acknowledgement can resolve the run without mistaking an
-		// unrelated human transition or a stale marker for the agent's decision.
+		// A person can finish a held agent route through this same endpoint: one
+		// held for soft warnings, once they acknowledge them, or one the
+		// publication policy held. Capture the exact marker before transition()
+		// moves the post so a successful move can resolve the run without
+		// mistaking an unrelated human transition or a stale marker for the
+		// agent's decision.
 		$agent_job      = get_post_meta( $post_id, \VIPWorkflows\Workflow\StageAgentRunner::JOB_META, true );
 		$current_stage  = get_post_meta( $post_id, StatusManager::STAGE_META_KEY, true );
 		$held_agent_job = null;
-		if (
-			$acknowledge_warnings
-			&& is_array( $agent_job )
-			&& 'warnings_pending' === ( $agent_job['status'] ?? '' )
-			&& ( $agent_job['stage_key'] ?? '' ) === $current_stage
-			&& ( $agent_job['to_status'] ?? '' ) === $to_status
-		) {
-			$held_agent_job = $agent_job;
+		$held_outcome   = '';
+		if ( is_array( $agent_job ) && ( $agent_job['stage_key'] ?? '' ) === $current_stage ) {
+			$job_status = (string) ( $agent_job['status'] ?? '' );
+
+			if ( 'warnings_pending' === $job_status ) {
+				if ( $acknowledge_warnings && ( $agent_job['to_status'] ?? '' ) === $to_status ) {
+					$held_agent_job = $agent_job;
+					$held_outcome   = (string) ( $agent_job['outcome'] ?? '' );
+				}
+			} elseif ( 'failed' === $job_status ) {
+				$held_route = $status_manager->get_agent_held_route( $post_id );
+				if ( null !== $held_route && $held_route['to_status'] === $to_status ) {
+					$held_agent_job = $agent_job;
+					$held_outcome   = $held_route['outcome'];
+				}
+			}
 		}
 
 		$result = $status_manager->transition( $post_id, $to_status, $options );
@@ -712,8 +723,8 @@ class WorkflowController extends WP_REST_Controller {
 				\VIPWorkflows\Workflow\StageAgentRunner::LAST_RUN_META,
 				array(
 					'stage_key'   => (string) $held_agent_job['stage_key'],
-					'outcome'     => (string) $held_agent_job['outcome'],
-					'to'          => (string) $held_agent_job['to_status'],
+					'outcome'     => $held_outcome,
+					'to'          => (string) $to_status,
 					'finished_at' => current_time( 'mysql' ),
 				)
 			);
@@ -771,6 +782,12 @@ class WorkflowController extends WP_REST_Controller {
 	 * would honor it, and the failed state without it falls back to the stage's
 	 * routed transitions (which the payload's `transitions` then carries).
 	 *
+	 * A run stopped on a publication hold carries `held` — the stage its move
+	 * goes to and the outcome that chose it — so the editor can say which of the
+	 * offered transitions the agent was stopped on
+	 * (StatusManager::get_agent_held_route()). The held comment is not served:
+	 * the server keeps it for the move itself.
+	 *
 	 * @param  int    $post_id Post ID.
 	 * @param  string $stage   Current stage key.
 	 * @return array|null
@@ -818,6 +835,17 @@ class WorkflowController extends WP_REST_Controller {
 					'label' => (string) ( $revert_config['label'] ?? $revert_stage ),
 				);
 			}
+
+			$held_route = $status_manager->get_agent_held_route( $post_id );
+			if ( null !== $held_route ) {
+				$held_config = $sequence ? $sequence->get_status( $held_route['to_status'] ) : null;
+
+				$state['held'] = array(
+					'to'      => $held_route['to_status'],
+					'label'   => (string) ( $held_config['label'] ?? $held_route['to_status'] ),
+					'outcome' => $held_route['outcome'],
+				);
+			}
 		}
 
 		return $state;
@@ -847,6 +875,66 @@ class WorkflowController extends WP_REST_Controller {
 			'outcome'     => (string) ( $run['outcome'] ?? '' ),
 			'to'          => (string) ( $run['to'] ?? '' ),
 			'finished_at' => (string) ( $run['finished_at'] ?? '' ),
+		);
+	}
+
+	/**
+	 * Why a stage agent moved the post to the stage it is at, or null.
+	 *
+	 * An agent's exit carries its reason as the move's comment: a `fail`
+	 * verdict's summary, or an errored run's error. The history records it, but
+	 * the next person has to open the history to find it, and a post an agent
+	 * sent back unchanged otherwise looks exactly as it did before. This serves
+	 * the reason with the status, so the editor can show it.
+	 *
+	 * It is read from the post's latest stage change, and only while that
+	 * change is the agent's own and ends at the current stage. So it is gone as
+	 * soon as anyone moves the post, and a post that returns to the same stage
+	 * later by a person's move does not get an old note back.
+	 *
+	 * @param  int    $post_id Post ID.
+	 * @param  string $stage   Current stage key.
+	 * @return array|null The agent's ability ID and label, the outcome that chose
+	 *                    the move when the run's record says, the stage the post
+	 *                    came from, the reason, and when. Null when there is no note.
+	 */
+	private function get_agent_note( int $post_id, string $stage ): ?array {
+		$history = Plugin::get_instance()->get_status_manager()->get_transition_history( $post_id, 1 );
+		$last    = $history[0] ?? null;
+
+		if ( ! is_array( $last ) || 'agent' !== ( $last['actor_type'] ?? '' ) ) {
+			return null;
+		}
+
+		$data    = is_array( $last['event_data'] ?? null ) ? $last['event_data'] : array();
+		$comment = trim( (string) ( $data['comment'] ?? '' ) );
+
+		if ( '' === $comment || '' === $stage || (string) ( $data['to_status'] ?? '' ) !== $stage ) {
+			return null;
+		}
+
+		$ability_id = (string) ( $data['agent_actor'] ?? '' );
+		$ability    = '' !== $ability_id && function_exists( 'wp_has_ability' ) && wp_has_ability( $ability_id )
+			? wp_get_ability( $ability_id )
+			: null;
+
+		// The run's own record names the outcome, when it is the record of this
+		// same move. An older record belongs to an earlier run and says nothing
+		// about this one.
+		$run     = get_post_meta( $post_id, \VIPWorkflows\Workflow\StageAgentRunner::LAST_RUN_META, true );
+		$outcome = is_array( $run )
+			&& (string) ( $run['to'] ?? '' ) === $stage
+			&& (string) ( $run['stage_key'] ?? '' ) === (string) ( $data['from_status'] ?? '' )
+			? (string) ( $run['outcome'] ?? '' )
+			: '';
+
+		return array(
+			'ability_id' => $ability_id,
+			'label'      => $ability ? (string) $ability->get_label() : '',
+			'outcome'    => $outcome,
+			'from_label' => (string) ( $data['from_label'] ?? '' ),
+			'comment'    => $comment,
+			'created_at' => (string) ( $last['created_at'] ?? '' ),
 		);
 	}
 

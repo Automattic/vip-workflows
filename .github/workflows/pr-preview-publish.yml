@@ -13,10 +13,9 @@ on:
     workflows: ['PR Preview - Build']
     types: [completed]
 
-# Shares one group per pull request with "PR Preview - Cleanup", so publishing
-# and cleanup never run at the same time for the same pull request. A run that
-# is not for a pull request in this repository has no number here, is skipped
-# below, and gets a group of its own.
+# One group per pull request, so two publish runs never run at the same time
+# for the same pull request. A run that is not for a pull request in this
+# repository has no number here, is skipped below, and gets a group of its own.
 concurrency:
   group: pr-preview-${{ github.event.workflow_run.pull_requests[0].number || format('run-{0}', github.run_id) }}
   cancel-in-progress: false
@@ -73,8 +72,8 @@ jobs:
           echo "#${GROUP_PR_NUMBER} is ${state}; skipping the upload."
           echo "open=false" >> "$GITHUB_OUTPUT"
 
-          # A newer queued run in this group cancels a queued cleanup run, so
-          # a closed pull request's assets are deleted here as well.
+          # "PR Preview - Cleanup" runs once a day, so a closed pull request's
+          # assets are deleted here as well and do not wait for it.
           # Only the zips publish uploads: pr-<N>-<commit SHA>-<name>.zip. Other
           # pr-<N>-* assets, such as screenshots embedded in reviews, stay.
           if ! assets="$(gh release view ci-artifacts --json assets --jq ".assets[].name | select(test(\"^pr-${GROUP_PR_NUMBER}-[0-9a-f]{40}-[A-Za-z0-9_-]+\\\\.zip$\"))" 2>error.log)"; then

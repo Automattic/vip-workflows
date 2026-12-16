@@ -407,9 +407,23 @@ export function WorkflowPanel() {
 		can_claim: canClaim,
 		agent_pending: agentPending,
 		agent_job: agentJob,
+		agent_note: agentNote,
 	} = workflow;
 
 	const agentFailed = agentJob?.status === 'failed';
+
+	// A run stopped at the publish boundary did not fail: it chose a move it
+	// may not make. That move is a person's now, and the rail offers it with
+	// the stage's other routed moves, so Run again and Go back stay but
+	// neither leads.
+	const agentHeld = agentFailed ? agentJob.held || null : null;
+
+	// The held move is in everyone's payload, but the transitions are the
+	// reader's own. Someone the move's role rule leaves out has no button for
+	// it, and "needs a person" alone would read as if they were that person.
+	const canMakeHeldMove =
+		Boolean( agentHeld ) &&
+		transitions.some( ( transition ) => transition.to === agentHeld.to );
 
 	return (
 		<Stack
@@ -482,7 +496,9 @@ export function WorkflowPanel() {
 			     back returns the post the way it came; the server names that
 			     destination (agent_job.revert_to) exactly when it will honor the
 			     move. Without either, the stage's routed transitions are
-			     released and the rail below carries them. */ }
+			     released and the rail below carries them. A move held at the
+			     publish boundary (agent_job.held) releases them too, beside
+			     both actions. */ }
 			{ ! agentPending && agentFailed && (
 				// wpds-allow R7 -- error surface (background + border + radius) whose title, error line and button sit at three different distances; <Stack> draws none of the three and has one uniform gap.
 				<div className="vip-workflows-panel__agent-failed">
@@ -491,10 +507,23 @@ export function WorkflowPanel() {
 						render={ <p /> }
 						className="vip-workflows-panel__agent-failed-title"
 					>
-						{ __(
-							'The AI agent could not finish.',
-							'vip-workflows'
-						) }
+						{ agentHeld &&
+							canMakeHeldMove &&
+							__(
+								'The AI agent’s move needs a person.',
+								'vip-workflows'
+							) }
+						{ agentHeld &&
+							! canMakeHeldMove &&
+							__(
+								'The AI agent’s move needs a person with permission.',
+								'vip-workflows'
+							) }
+						{ ! agentHeld &&
+							__(
+								'The AI agent could not finish.',
+								'vip-workflows'
+							) }
 					</Text>
 					{ agentJob?.error && (
 						<Text
@@ -509,7 +538,9 @@ export function WorkflowPanel() {
 						<Stack direction="row" gap="sm" wrap="wrap">
 							{ agentJob?.can_rerun && (
 								<Button
-									variant="primary"
+									variant={
+										agentHeld ? 'secondary' : 'primary'
+									}
 									size="compact"
 									onClick={ handleAgentRerun }
 									isBusy={ transitioningTo === current?.key }
@@ -521,7 +552,7 @@ export function WorkflowPanel() {
 							{ agentJob?.revert_to && (
 								<Button
 									variant={
-										agentJob?.can_rerun
+										agentJob?.can_rerun || agentHeld
 											? 'secondary'
 											: 'primary'
 									}
@@ -543,6 +574,39 @@ export function WorkflowPanel() {
 						</Stack>
 					) }
 				</div>
+			) }
+
+			{ /* Why a stage agent moved the post here: the reason it left with
+			     its move, which only the history showed. Served for as long as
+			     the agent's move is the post's last one, so it needs no
+			     dismissing — the next move takes it away. */ }
+			{ agentNote?.comment && (
+				<DismissibleNotice
+					status="info"
+					isDismissible={ false }
+					className="vip-workflows-panel__agent-note"
+				>
+					<Text variant="body-md" render={ <p /> }>
+						<strong>
+							{ agentNote.label
+								? sprintf(
+										/* translators: %s: the agent's name, e.g. "Copy edit". */
+										__(
+											'%s moved this post here.',
+											'vip-workflows'
+										),
+										agentNote.label
+									)
+								: __(
+										'An AI agent moved this post here.',
+										'vip-workflows'
+									) }
+						</strong>
+					</Text>
+					<Text variant="body-sm" render={ <p /> }>
+						{ agentNote.comment }
+					</Text>
+				</DismissibleNotice>
 			) }
 
 			{ /* Where this post came from, if it came from ideation. */ }
@@ -572,8 +636,8 @@ export function WorkflowPanel() {
 			     (StatusManager::agent_owns_stage_exits) — the rail renders the
 			     sequence's routed outcomes in their place, and the failed
 			     state's ways out are the Run again and Go back buttons above.
-			     Only a failure whose
-			     origin cannot be resolved releases the routed transitions here,
+			     Only a failure whose origin cannot be resolved, or a move held
+			     at the publish boundary, releases the routed transitions here,
 			     so a failed agent never strands the post.
 
 			     The transition flow still confirms before interrupting a run:
@@ -586,6 +650,7 @@ export function WorkflowPanel() {
 				allStatuses={ allStatuses }
 				agentPending={ !! agentPending }
 				agentFailed={ agentFailed }
+				agentHeld={ agentHeld }
 				agentLastRun={ workflow?.agent_last_run || null }
 				transitioning={ transitioning }
 				transitioningTo={ transitioningTo }

@@ -177,6 +177,11 @@ test.describe( 'VIP Workflows — emptied status groups', () => {
 		// drawn until it is taken off the canvas by hand.
 		await nodeNamed( page, 'Published' ).click();
 		await page.getByRole( 'button', { name: 'Delete stage' } ).click();
+		// The panel's Delete asks first, as the canvas menu does.
+		await page
+			.getByRole( 'dialog', { name: 'Delete this stage?' } )
+			.getByRole( 'button', { name: 'Delete', exact: true } )
+			.click();
 
 		await expect( nodeNamed( page, 'Published' ) ).toHaveCount( 0 );
 		await expect( regionLabel( page, 'publish' ) ).toContainText(

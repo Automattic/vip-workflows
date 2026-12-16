@@ -17,6 +17,10 @@
  *
  * `options` may set `title`, `confirmLabel`, `cancelLabel`, and `isDestructive`.
  *
+ * `leadWithCancel` is for a question whose safe answer is to back out: Cancel
+ * becomes the primary button, in the primary's place, and the confirm button a
+ * secondary one beside it.
+ *
  * A question with a third answer — save and move, move without saving, or
  * cancel — sets `alternativeLabel` too. That adds a secondary button between
  * Cancel and the primary, and pressing it resolves `CONFIRM_ALTERNATIVE`
@@ -71,6 +75,15 @@ export function useConfirm() {
 		resolve?.( result );
 	}, [] );
 
+	const cancelButton = dialog ? (
+		<Button
+			variant={ dialog.leadWithCancel ? 'primary' : 'tertiary' }
+			onClick={ () => settle( false ) }
+		>
+			{ dialog.cancelLabel || __( 'Cancel', 'vip-workflows' ) }
+		</Button>
+	) : null;
+
 	const confirmDialog = dialog ? (
 		<Modal
 			title={ dialog.title || __( 'Confirm', 'vip-workflows' ) }
@@ -85,9 +98,7 @@ export function useConfirm() {
 				dialog.message
 			) }
 			<ModalActions>
-				<Button variant="tertiary" onClick={ () => settle( false ) }>
-					{ dialog.cancelLabel || __( 'Cancel', 'vip-workflows' ) }
-				</Button>
+				{ ! dialog.leadWithCancel && cancelButton }
 				{ dialog.alternativeLabel && (
 					<Button
 						variant="secondary"
@@ -97,12 +108,13 @@ export function useConfirm() {
 					</Button>
 				) }
 				<Button
-					variant="primary"
+					variant={ dialog.leadWithCancel ? 'secondary' : 'primary' }
 					isDestructive={ dialog.isDestructive }
 					onClick={ () => settle( true ) }
 				>
 					{ dialog.confirmLabel || __( 'Confirm', 'vip-workflows' ) }
 				</Button>
+				{ dialog.leadWithCancel && cancelButton }
 			</ModalActions>
 		</Modal>
 	) : null;

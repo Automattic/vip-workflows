@@ -52,7 +52,7 @@ Each story ends with what is always true while the story holds.
 **N4. An AI agent owns a stage, and the sequence decides where the post goes next.** A commerce desk sets an AI agent on its "Affiliate Linking" stage. When a post arrives, the agent runs in the background as the person who moved it there, inserts the links it can verify, and leaves a note on anything ambiguous (two catalog matches for one product) instead of guessing. It then returns pass or fail, and the routes the sequence author set send the post on. Fail can send it to a human review stage.
 *Always true:* an agent returns only `pass` or `fail`, and anything else is treated as an error. An agent's content changes are saved as its own attributed revision. An agent can't publish or make a post private unless the sequence allows agent publishing and the person it runs as holds `publish_posts`. Agent-to-agent hops stop after 10 in a row. → [Stage agents](#stage-agents)
 
-**N5. A person and an agent don't overwrite each other.** A person can't start an AI stage while others are co-editing the post. An agent's write is abandoned if the post changed after the agent read it, and the editor asks before saving over an agent's newer write.
+**N5. A person and an agent don't overwrite each other.** A person can't start an AI stage while others are co-editing the post. An agent's write is abandoned if the post changed after the agent read it, and the editor never saves over an agent's newer write: it asks whether to discard the unsaved edits.
 *Always true:* an agent never silently replaces a newer human save. → [Stage agents](#stage-agents)
 
 **N6. Each desk or brand runs its own process on one install.** A publisher with many mastheads, or one site with a commerce desk and a news desk, keeps a separate sequence for each, limited to its own post types. Desks change their own stages without filing an engineering ticket. A sequence can be exported from one site and imported into another, but the import is an independent copy: Workflows doesn't share or sync sequences across a network, and isn't designed to.
@@ -149,7 +149,7 @@ Everything Workflows writes to the database: custom tables, post meta, options, 
 | `vip_workflows_roles` | A workflow role definition | Seeded by `vip-workflows/includes/database/class-seeder.php`; nothing reads it |
 | `vip_workflows_desks`, `vip_workflows_user_desks`, `vip_workflows_notifications` | (unused) | Created by the schema; no code reads or writes them |
 
-Retention: `vip-workflows/includes/maintenance/class-cleanup.php` runs nightly through Action Scheduler (`vip_workflows_cleanup`). It deletes `vip_ability_results` rows older than 90 days and `vip_workflows_events` rows older than one year.
+Retention: `vip-workflows/includes/maintenance/class-cleanup.php` runs nightly through Action Scheduler (`vip_workflows_cleanup`). It deletes `vip_ability_results` rows older than 90 days and `vip_workflows_events` rows older than one year, 1,000 rows per `DELETE` (see [Background work](#background-work)).
 
 **Post meta.** All keys are underscore-prefixed, and so protected, except the two public keys noted below.
 
@@ -423,12 +423,13 @@ On VIP, Cron Control runs both queues. With `DISABLE_WP_CRON` and no runner, whi
 | `vip_workflows_run_agent` (`$task_data`) | WP-Cron single event, on `vip_workflows_agent_assigned` | Legacy agent path: calls a handler from the `vip_workflows_agents` filter and marks the assignment completed or expired | The assignment stays open. Nothing in this repo registers a handler |
 | `vip_workflows_send_notification` (`channel_id, event_type, data`; `data` holds event facts only: post ID, stages and their labels, statuses, cause) | AS async action, group `vip-workflows-notifications`, from `NotificationDispatcher` for go-live and for every transition with notifications | Reads the post's title, author and links, then sends one notification to one channel (Slack webhook or `wp_mail`) | Notifications queue up unsent; nothing is sent until a runner drains the queue |
 | `vip_workflows_process_source` (`$project_id, $source_id`) | AS async action, group `vip-workflows`, from the ideation source upload and retry routes; registered only while `ideation` is on | Extracts, transcribes and summarizes an uploaded source with AI (see [Outbound calls](#outbound-calls)) | The source stays `pending` with no summary |
-| `vip_workflows_cleanup` | AS recurring, daily from 02:00 of the site's date read as UTC; scheduled on `admin_init` if missing | One `DELETE` per table: `vip_ability_results` older than 90 days and `vip_workflows_events` older than 1 year; then logs `maintenance.cleanup` | Both tables grow without bound |
-| `workflow_parsely_poll_discovery` | WP-Cron recurring, schedule `workflow_parsely_poll` (default 15 min, filter `workflow_parsely_poll_interval`, minimum 60 s), scheduled on `init` when Parse.ly is enabled and configured | Calls every discovery provider's `recommend` callback and queues unscored items | Scores fill in only after someone opens Ideation |
-| `workflow_parsely_warm_prompt_scores` | WP-Cron single event at `time() + 30`, rescheduling while the queue has items | Scores 4 queued prompts per run against Parse.ly (queue option capped at 200; scores cached 1 day, errors 15 min) | Cards show no score |
+| `vip_workflows_cleanup` | AS recurring, daily from 02:00 of the site's date read as UTC; scheduled on `admin_init` if missing | Deletes `vip_ability_results` rows older than 90 days and `vip_workflows_events` rows older than 1 year, oldest first along the `created_at` index, 1,000 rows per `DELETE` and at most 50 `DELETE`s per run across both tables; then logs `maintenance.cleanup` with the run's totals and `more_remaining` | Both tables grow without bound |
+| `vip_workflows_cleanup_continue` | AS single action, group `vip-workflows`, 60 s after a cleanup run that used all 50 `DELETE`s with the last one full; normally one queued at a time | The same routine as `vip_workflows_cleanup`, with its own `maintenance.cleanup` entry | The backlog waits for the next nightly run |
+| `workflow_parsely_poll_discovery` | WP-Cron recurring, schedule `workflow_parsely_poll` (default 15 min, filter `workflow_parsely_poll_interval`, minimum 60 s), scheduled on `init` and on an `ideation` toggle while `ideation` is on and Parse.ly is enabled and configured; unscheduled when `ideation` is off or the provider is disabled | Calls every discovery provider's `recommend` callback and queues unscored items | Scores fill in only after someone opens Ideation |
+| `workflow_parsely_warm_prompt_scores` | WP-Cron single event at `time() + 30`, rescheduling while the queue has items and `ideation` is on; with `ideation` off, a run drops the queue | Scores 4 queued prompts per run against Parse.ly (queue option capped at 200; scores cached 1 day, errors 15 min) | Cards show no score |
 | `workflow_parsely_warm_performance_checks` | WP-Cron single event at `time() + 30`, self-rescheduling | Warms the performance-check cache, 2 posts per run (queue capped at 200) | The check computes on demand, more slowly |
 
-**What bounds these loops:** stage agent chains stop after `MAX_CHAIN` = 10 consecutive agent-to-agent hops, and the post then fails in place, never along an error route. A duplicate stage-agent event for the same post and stage counts as already queued. The Parse.ly warmers are bounded by batch size, the queue cap and `wp_next_scheduled()` dedupe. There are no other retries.
+**What bounds these loops:** stage agent chains stop after `MAX_CHAIN` = 10 consecutive agent-to-agent hops, and the post then fails in place, never along an error route. A duplicate stage-agent event for the same post and stage counts as already queued. The Parse.ly warmers are bounded by batch size, the queue cap and `wp_next_scheduled()` dedupe. The cleanup's follow-ups end when a `DELETE` removes fewer than 1,000 rows; a failed `DELETE` stops its table, and the run queues a follow-up only if the other table used up the budget. There are no other retries.
 
 **Footguns**
 
@@ -462,7 +463,7 @@ The provider is the stored `vip_workflows_ai_provider` setting, or is derived fr
 | Call site | Fires when | Data sent |
 | --- | --- | --- |
 | Stage agents (copy edit, tag sanity, smart linking) | A post enters an AI stage that the sequence author configured (WP-Cron, see [Background work](#background-work)) | Post title, body and tags, wrapped as untrusted input. Copy edit writes a revision back to the post |
-| Source processing | An ideation source is uploaded or reprocessed (Action Scheduler) | Image bytes (vision), extracted PDF text, and summaries of transcripts |
+| Source processing | An ideation source is uploaded or reprocessed (Action Scheduler). A transcript is summarized only when the selected provider is configured | Image bytes (vision), extracted PDF text, and summaries of transcripts |
 | Whisper transcription | Audio or video source, whatever provider is selected. Needs an OpenAI key (`MediaProcessor::transcription_available()`); 25 MB maximum, 120 s timeout | **The raw media file**, to OpenAI (see footguns) |
 | Ideation assistants (seed analyst, editorial mentor, archive search, draft generation, source and project summaries, AI images) | An editor acts in the Ideation UI (REST) | Seed text, source content, project context and site search results |
 | Video analysis | An editor pins a video card. Runs only when AI is configured | The YouTube transcript |
@@ -513,7 +514,7 @@ Other outbound behavior:
 
 **Footguns**
 
-- **Whisper always uses the OpenAI key.** The raw media file is sent directly with `wp_remote_post` to `api.openai.com/v1/audio/transcriptions`, whichever provider is selected. The AI model settings and the Ideation upload surfaces say so. Without an OpenAI key, audio and video still upload and the Ideation surfaces warn that they won't be transcribed, adding where the key goes for a `manage_options` reader; the job's `MediaProcessor::process_file()` then fails the source with that reason, before its selected-provider check and before any request. Once a key is added, the source's retry transcribes it, provided the selected provider is configured: `process_file()` still checks that before transcribing.
+- **Whisper always uses the OpenAI key.** The raw media file is sent directly with `wp_remote_post` to `api.openai.com/v1/audio/transcriptions`, whichever provider is selected. The AI model settings and the Ideation upload surfaces say so. Without an OpenAI key, audio and video still upload and the Ideation surfaces warn that they won't be transcribed, adding where the key goes for a `manage_options` reader; the job's `MediaProcessor::process_file()` then fails the source with that reason, before any request. Once a key is added, the source's retry transcribes it. Transcription doesn't depend on the selected provider: only the summary does, and where that provider isn't configured, or the summary fails, the source completes with its transcript and no summary.
 - **Video transcripts depend on an undocumented endpoint.** The YouTube player call uses an undocumented YouTube endpoint and a spoofed browser user agent.
 - **Parse.ly receives post content.** Smart links and title suggestions send the post body to Parse.ly.
 - **Telemetry briefly switches the current user.** `Tracker::record()` calls `wp_set_current_user()` to attribute events that cron starts.
@@ -597,7 +598,7 @@ There are no SlotFills of Workflows' own.
 
 ### Experiments
 
-How unfinished features are switched on and off, what each one gates, and what turning one off does to data. When reviewing, check that new experimental surfaces sit behind a gate, that turning the experiment off stops its background work, and that nothing deletes data on disable.
+How unfinished features are switched on and off, what each one gates, and what turning one off does to data. When reviewing, check that new experimental surfaces sit behind a gate, that turning the experiment off stops its background work, and that nothing deletes content or configuration on disable; only a work queue the feature rebuilds may be dropped.
 
 Experiments are stored in the option `vip_workflows_experiments`, an array of enabled IDs that is not autoloaded. Resolution order is filter `vip_workflows_experiments` > option > disabled, so **every experiment is off by default**.
 
@@ -631,7 +632,7 @@ Activate and deactivate side effects:
 
 The kanban, calendar and my_queue gates are in `vip-workflows/includes/admin/class-admin.php`, `vip-workflows/includes/api/class-workflow-controller.php` and the React `AppShell.js` and `MyDashboardPage.js`.
 
-**What disabling does to data:** nothing is deleted.
+**What disabling does to data:** nothing is deleted. Turning `ideation` off also drops the Parse.ly extension's prompt-score warm-up queue (`workflow_parsely_prompt_warm_queue`), a work list that polls refill once `ideation` is back on.
 
 - The ideation tables `vip_ideation_sources` and `vip_ideation_analyses` are created by the schema for every install, regardless of the flag.
 - `vip_ideation` posts stay in `wp_posts` but their post type is no longer registered.
@@ -703,7 +704,7 @@ flowchart LR
 
 - The workflow writes a post's status in one place only, and only when a transition's two stages are in different regions. A move inside a region never changes the status. → `StatusManager::commit_post_status()`
 - The stage meta is the authority for a post's stage. No code may work out the stage from the post's status.
-- The stage write in a transition is a compare-and-swap against the stage the transition was checked from. A lost race returns an error and puts back the previous status if one was written.
+- The stage write in a transition is conditional on the stage the transition was checked from, and a crossing re-checks the stage and reads the status just before it writes the status. If the stage or status read before the write fails, or the status read finds no status, it writes nothing and returns 500, even for a post deleted mid-move. A lost race returns 409. It puts back the status the post held just before its write unless, when it reads them again, the post holds a different status or the stored stage is in the region of the status this move wrote. These checks aren't atomic (see Footguns).
 - The workflow reconciles status changes made outside it. Only the publish guard refuses one: a crossing of the publish boundary, or a reseat the user couldn't take as a transition (see Publish boundary). Scheduled and trash never reseat.
 - Assigning a sequence never writes a status and seats the post only at a region entry stage. Replacing or re-seating a post's existing sequence is limited to the bypass list; a first assignment is not. That limit is checked before the target sequence and its stages, so a user outside the list gets the 403 naming who to ask, not a 400 about a stage.
 - Every config write (REST, MCP, import, activation, migration replay) passes through the one gate. A new validation rule there needs a schema migration that replays stored rows. → `Sequence::prepare_config_for_write()`
@@ -720,6 +721,7 @@ flowchart LR
 - **Import skips the config builder.** Labels, allowed roles, notifications and required tools on transitions are stored exactly as given in the file, checked only by the write gate. Import needs `manage_options`.
 - **Required metadata doesn't hold back a status change from outside the workflow.** A scheduled post going live, or a Quick Edit to Published, reseats the post with required fields still empty.
 - **MCP callers see only the message when a write would strand posts.** The MCP adapter reduces an ability's `WP_Error` to its message text, so the code and the post list in the 409's data don't reach the client. The message still names the stages and the post count.
+- **The stage re-check narrows a race but doesn't close it.** A winner can land after the re-check, so a losing transition can still write `publish` and fire WordPress and third-party publish hooks before its status is put back. The status read before the write and the abort's reads aren't atomic with the writes that follow them, so another write in between can be overwritten. With three moves at once, a lost move can put back a status that another lost move wrote, which can leave the post published at a stage outside the publish region. The conditional stage write only guards an existing row: if the workflow is removed while a crossing writes its status, the write re-creates the stage and the move succeeds. On VIP, a request that has not yet written may read the stage re-check and the status before its write from a lagging replica. A lagging re-check returns a false 409; the refused move changes no post status or workflow stage and can be retried. A lagging status read can make a move that loses its race put back a status from before a recent save.
 - **The strand check and the write aren't atomic.** A post seated or moved into a stage between the check and the write can still be stranded. It recovers through "Remove from workflow", which only the bypass list can use.
 - **Only the editor makes new posts join a workflow.** Posts created over REST, WP-CLI or Quick Draft have no workflow until someone assigns one. In "require" mode they can't be published until then, except by the bypass list or WP-CLI.
 - **Phase transitions follow different rules from workflow transitions.** They don't consult the bypass list or the tool-check bypass list, and unacknowledged soft warnings return a 422 `tool_check_warnings` error instead of the 200 `warnings_pending` response workflow transitions use.
@@ -829,7 +831,7 @@ The server checks, in this order, and writes nothing until every check has passe
 6. Only declared input keys are sent (400).
 7. The user can edit the post.
 8. For a region crossing, the user has the post type's publish capability (moving into publish or private) or its edit-published capability (moving out of publish).
-9. The user's role is allowed on this transition (403 `forbidden_transition`; the bypass list skips this).
+9. The user's role is allowed on this transition (403 `forbidden_transition`, logged as `transition_blocked`; the bypass list skips this).
 10. Required assignments are present, valid, and able to read the post.
 11. The move doesn't start an AI stage while the post is being co-edited.
 12. A running agent job (a soft warning, `agent_in_progress`).
@@ -845,7 +847,7 @@ flowchart TD
   B -->|yes| C{"edit_post, and region-crossing<br/>capability if it crosses?"}
   C -->|no| R2["Refused: 403"]
   C -->|yes| D{"Role allowed on this transition?<br/>(the bypass list skips)"}
-  D -->|no| R3["Refused: 403 forbidden_transition"]
+  D -->|no| R3["Refused: 403 forbidden_transition<br/>logged as transition_blocked"]
   D -->|yes| E{"Required assignments valid?<br/>Not starting an AI stage while co-edited?"}
   E -->|no| R4["Refused: 400, 409 or 422"]
   E -->|yes| F{"Required metadata filled<br/>(crossing into publish)?"}
@@ -866,7 +868,7 @@ flowchart TD
 - **The tool-check bypass list** (administrators by default) skips tools entirely.
 - **Tool types only group the Tools page.** On a transition, every required tool is judged by its issues, whatever its type (check, validator or helper). The transition-eligible flag only filters which tools the sequence editor offers.
 - **Offered moves are filtered** by role, by region-crossing capabilities, and on AI stages by routing. Moves blocked by empty required metadata or a disabled required tool are still offered, marked locked with a reason.
-- **In the block editor,** the Transition Rail shows the current stage and one button per offered move, with the lock reason under locked ones. It shows moves only, not each tool's status. One component runs the whole move for both the rail and the header split button: it saves an unsaved post first (asking before saving a live post or saving over an agent's newer write), collects the assignment, confirms go-live, and shows refusals and warning acknowledgements. A separate save guard warns before a core status change that would reseat the post or be refused by the publish guard.
+- **In the block editor,** the Transition Rail shows the current stage and one button per offered move, with the lock reason under locked ones. It shows moves only, not each tool's status. One component runs the whole move for both the rail and the header split button: it saves an unsaved post first (asking before saving a live post; where an agent's run stored a newer title, content or excerpt than the editor loaded, it saves nothing, asks whether to discard the unsaved edits, and a move made that way clears them and reloads), collects the assignment, confirms go-live, and shows refusals and warning acknowledgements. A separate save guard warns before a core status change that would reseat the post or be refused by the publish guard.
 - **Tool settings** are declared in the tool's settings schema and edited on the Tools page. Because saved options are merged into the run input, every settings key must also be declared in the Ability's input schema. Abilities reject undeclared properties, so an undeclared key fails Abilities API input validation and the run errors, which is a hard failure on a transition.
 
 **Always true**
@@ -946,7 +948,7 @@ flowchart TD
 
 **How it works.** The plugin has a set of channels: one Slack channel per configured webhook, Email, and any channel an extension adds. A message reaches a channel by one of two routes.
 
-- **Go-live messages, routed site-wide.** When a workflow post goes live, the `published` event is sent to the channels the routing setting lists for it. It fires once per go-live, whether a workflow move published the post (a move that commits the published status from any other status) or WordPress published a workflow post on its own. While a workflow commit is in progress, the WordPress path stays quiet so the same publish isn't counted twice. Sent through Action Scheduler.
+- **Go-live messages, routed site-wide.** When a workflow post goes live, the `published` event is sent to the channels the routing setting lists for it. It fires once per go-live, whether a workflow move published the post (a move that commits the published status from any other status; of two moves racing to publish one post, the one whose stage write wins sends it) or WordPress published a workflow post on its own. While a workflow commit is in progress, the WordPress path stays quiet so the same publish isn't counted twice. Sent through Action Scheduler.
 - **Per-transition messages, set on the transition.** A transition can list channels to notify. Each listed channel gets a "moved from X to Y" message, or the go-live message if the move publishes the post. Queued the same way, after the move is saved.
 - **The job reads the post when it runs.** It stores the stage labels as they were at the move; the title, author and links come from the live post, and the message text is in the site language. The edit link is built without a capability check, because the runner has no user.
 - **Repeats are suppressed.** The same channel, event and post won't get a second message within 60 seconds. The window starts when the message is queued.
@@ -955,7 +957,7 @@ flowchart TD
 
 **Always true**
 
-- A go-live sends exactly one message per publish, whichever path caused it.
+- A go-live sends exactly one message per publish, whichever path caused it, except for a post moved into the publish region while already published (see Footguns).
 - Notifications are queued after the move is saved, never sent during the request, and can't refuse or undo a transition.
 - Each routing key has to match an event ID the dispatcher actually sends. A key that doesn't match is silently never used. → `get_event_types()`
 
@@ -963,8 +965,9 @@ flowchart TD
 
 - **Messages arrive only when the queue runs.** With WP-Cron off and no runner, they never arrive.
 - **A custom channel that throws marks its job failed in Scheduled Actions.** The move and its request are unaffected.
-- **Email can look set up when it sends to nobody.** With no email settings saved, the Email channel reports itself configured but has no recipients. "Notify admins" emails every administrator, with one `wp_mail()` call each.
+- **"Notify admins" emails every administrator**, with one `wp_mail()` call each.
 - **Two moves inside 60 seconds send one message.** For the same post, event and channel, the second message in that window is dropped.
+- **A post already published outside the publish region goes live twice.** A move into the publish region cannot tell a concurrent publish from a post that was live before, so a post that is already published at a stage outside that region, as after WordPress published it while its sequence had no publish stage, gets one more go-live when it is moved in.
 
 **Code**
 
@@ -981,7 +984,7 @@ flowchart TD
 **How it works.** Each event is one row in a database table, with the post, the event type, a JSON payload, who did it, what kind of actor they were, and when. Rows older than one year are deleted.
 
 - **A stage change** writes one transition row. It records the from and to stages with their keys and labels as they were at that moment, whether the workflow or WordPress caused it, the previous status, any comment, assignment notes, and, for agent moves, the agent and whether it was a revert.
-- **Other events** are recorded too: a post assigned to or removed from a workflow, a blocked transition, tool warnings, claim and release, every Ability run and failure, every sequence create, import, update, region repair, activation, deactivation and delete made through the sequence editor, REST or the sequence abilities, and every sequence export. An update row lists what changed: stages added, removed or renamed, region changes, transitions added, removed or changed (roles and tools), and AI-stage changes, capped at 50 per list. It never stores the full config. Writes that call `SequenceRepository` directly, such as extension installers, are not recorded.
+- **Other events** are recorded too: a post assigned to or removed from a workflow, a blocked transition (by a required tool, an empty required field, or a role the transition doesn't allow), tool warnings, claim and release, every Ability run and failure, every sequence create, import, update, region repair, activation, deactivation and delete made through the sequence editor, REST or the sequence abilities, and every sequence export. An update row lists what changed: stages added, removed or renamed, region changes, transitions added, removed or changed (roles and tools), and AI-stage changes, capped at 50 per list. It never stores the full config. Writes that call `SequenceRepository` directly, such as extension installers, are not recorded.
 - **Internal event-bus rows** (stage changed, stage entered, stage completed) are stored but left out of every audit read.
 - **Who gets recorded.** A person's move is recorded as that user. An agent's exit transition is recorded as an agent, with the ability ID stored alongside it and the actor set to whoever is logged in when it commits (0 under cron). A move made over MCP is recorded as the authenticated user, the same as an editor's move. A sequence change made through an ability is recorded as an agent, with that ability ID and the authenticated user.
 - **Reading it back.** A post's history shows only stage changes, and anyone who can edit the post can see it. The Audit Log needs a role in the audit roles list (administrator and editor by default). Users outside the full-access list (administrator by default) see only events they performed.
@@ -989,6 +992,7 @@ flowchart TD
 **Always true**
 
 - Every saved stage change writes exactly one visible transition row.
+- Every move `transition()` refuses for the user's role writes exactly one `transition_blocked` row, from any surface: the user, both stages, the roles the user holds and the roles the transition allows, with each role's name as it read then. A refusal for a missing WordPress capability (`edit_post`, `publish_posts` and the like) writes none. → `StatusManager::role_refusal_details()`
 - Stage labels are copied at write time, so renaming a stage never rewrites history.
 - Every sequence create, import, update, activation, deactivation and delete that changes the sequence writes exactly one row of its type, and a save that changes nothing writes none. A save that both edits and activates writes one of each.
 - Every export that returns the sequence writes exactly one `sequence.exported` row, as the user who asked for it. An export of a missing sequence, or one refused for lack of `manage_options`, writes none.
@@ -1006,7 +1010,7 @@ flowchart TD
 - Table `{prefix}vip_workflows_events`: `post_id`, `event_type`, JSON `event_data`, `actor_id`, `actor_type` (`user` or `agent`), `created_at`.
 - Retention: `Cleanup` in `vip-workflows/includes/maintenance/class-cleanup.php`.
 - `vip-workflows/includes/workflow/class-status-manager.php`: `StatusManager::log_transition()` writes `status_transition` rows; `cause` is `workflow` or `core`; other fields include `previous_status`, `comment`, `agent_actor` (the ability ID) and `agent_revert`. `StatusManager::bus_bookkeeping_exclusion()` filters out `post.stage_changed`, `stage.%.entered` and `stage.%.completed`.
-- Other event types: `workflow.assigned`, `workflow.removed`, `transition_blocked`, `tool_warnings`, `post.claimed`, `post.released`, `ability.executed`, `ability.failed`, `sequence.created`, `sequence.imported`, `sequence.updated`, `sequence.activated`, `sequence.deactivated`, `sequence.deleted`, `sequence.exported`.
+- Other event types: `workflow.assigned`, `workflow.removed`, `transition_blocked` (a role refusal adds `code: forbidden_transition`, `actor_roles`, `allowed_roles` and `role_names`), `tool_warnings`, `post.claimed`, `post.released`, `ability.executed`, `ability.failed`, `sequence.created`, `sequence.imported`, `sequence.updated`, `sequence.activated`, `sequence.deactivated`, `sequence.deleted`, `sequence.exported`.
 - Sequence rows: `SequenceAudit` in `vip-workflows/includes/sequences/class-sequence-audit.php`, called from `SequencesController`. `post_id` is null; `event_data.via` is `rest` or `ability`; an update's summary is `event_data.changes`.
 - Per-post history: `GET /vip-workflows/v1/workflow/post/{id}/history`, needs `edit_post`.
 - Audit Log: `GET /vip-workflows/v1/audit-log` in `vip-workflows/includes/api/class-audit-log-controller.php`; settings `audit_log_roles` (default administrator, editor) and `audit_log_full_access_roles` (default administrator).
@@ -1054,8 +1058,9 @@ flowchart TD
 - **What starts a run.** Any stage change into an AI stage: taking a transition, assigning a sequence, or a reseat driven by WordPress core. The pending marker records the stage, the Ability, when it was queued (`queued_at`), the `cause`, the stage the post came from (`from_stage`), and who started it (`started_by`). Every entry writes a fresh marker, even over a pending one left by an earlier entry; only the cron event is deduplicated.
 - **What the agent gets.** The run executes the Ability through the plugin's Ability executor, in the `agent` context, with input `['post_id' => …] + settings`. It acts as the person who started the run if they can edit the post when it runs, and otherwise as the post author.
 - **Results.** The Ability's output `status` must be `pass` or `fail`. A `WP_Error`, a thrown exception, an unavailable or disabled Ability, or a successful run with any other `status` counts as `error`.
-- **Routing.** The post takes the route for its result if one is set; otherwise the `error` route if one is set; otherwise the run fails in place. The move out of the stage is a normal workflow transition made on the agent's behalf, and the plugin records the last run on the post. An `error` exit carries the error message as the transition's audit comment, and a `fail` exit carries the agent's `summary`, so the person who picks the post up reads why it arrived.
+- **Routing.** The post takes the route for its result if one is set; otherwise the `error` route if one is set; otherwise the run fails in place. The move out of the stage is a normal workflow transition made on the agent's behalf, and the plugin records the last run on the post. An `error` exit carries the error message as the transition's audit comment, and a `fail` exit carries the agent's `summary`, so the person who picks the post up reads why it arrived: the status payload serves that comment as `agent_note` until the post's next stage change, and the editor shows it in the Workflow panel and in an editor notice.
 - **Failing in place.** The marker changes to `failed`, with the error. The editor leads with Run again, which starts a fresh run at the same stage started by whoever pressed it, and offers Go back to the stage the post came from beside it. Run again needs the sequence's role rules to allow the move that entered the stage (the authored move from `from_stage`, or any authored move in when the post didn't arrive along one; no rule applies to a stage no authored move leads into, and the bypass list skips this); otherwise 403 `forbidden_transition`, and `can_rerun` is false. Run again and Go back each take the failed marker by compare-and-swap, so of two concurrent presses, or Run again racing Go back, one is refused (409 `agent_rerun_conflict` or `agent_revert_conflict`). Go back runs the required tools on any authored edge back to the origin, so soft warnings hold it like a transition: 200 `{ warnings_pending: true, soft_warnings }`, nothing moved, and the editor shows the same warnings dialog, whose Continue resends Go back with `acknowledge_warnings: true`.
+- **Held at the publish boundary.** A run whose route would publish also fails in place, and its marker keeps the move as `held: { to_status, outcome, comment }`. The stage's routed transitions are then offered to people and lead, with Run again and Go back beside them, the status payload names the held one (`agent_job.held`), and the editor marks it; for a person the held move is not offered to, the panel says it needs a person with permission. Taking it through REST records the run as resolved and clears the marker.
 - **Timeouts.** A pending marker older than 15 minutes is turned into a failure the next time anything reads it. Go back holds the failed marker as `reverting` while it moves the post, and puts it back if the move is refused, held for warnings, or throws. A `reverting` marker older than five minutes belongs to a request that died, and is put back to `failed` the next time Run again, Go back or the status payload reads it.
 
 ```mermaid
@@ -1071,6 +1076,7 @@ stateDiagram-v2
   WarningsPending --> Routed: a person confirms the held move
   FailedInPlace --> Pending: a person chooses Run again<br/>(runs as them)
   FailedInPlace --> PreviousStage: a person chooses Go back
+  FailedInPlace --> Routed: publish held, and a person<br/>makes the held move or another routed one
   Routed --> [*]: post moves through the normal transition checks
   PreviousStage --> [*]
   Abandoned --> [*]: outcome discarded,<br/>content already written stays
@@ -1082,12 +1088,13 @@ stateDiagram-v2
 
 - Only `pass` and `fail` are verdicts. Anything else is `error`, never a guessed pass. → `outcome_from_result()`
 - A result with no route never invents a destination. It takes the `error` route or fails in place with a visible message.
-- A `fail` verdict's `summary`, sanitized to one line of plain text and capped at 500 characters, becomes the exit transition's audit comment, including when the move is held for soft warnings (confirming the held move without a comment, from any client, keeps it), or is appended to the failed-in-place message when the verdict has no route. A `pass` carries no comment. → `fail_summary()`
-- When a `fail` verdict's exit can't happen, the run fails in place with the blocking reason only, and the summary is dropped. That covers a move held at the publish boundary (`publish_held`), a post that left the workflow during the run, and a refused exit transition. The summary is still stored with the run's ability result, which no editor screen shows.
+- A `fail` verdict's `summary`, sanitized to one line of plain text and capped at 500 characters, becomes the exit transition's audit comment, including when the move is held for soft warnings or at the publish boundary (a person who makes the held move without a comment, from any client, keeps it), or is appended to the failed-in-place message when the verdict has no route. A `pass` carries no comment. → `fail_summary()`, `StatusManager::held_agent_comment()`
+- When a `fail` verdict's exit can't happen, the run fails in place with the blocking reason only, and the summary is dropped. That covers a post that left the workflow during the run and a refused exit transition. The summary is still stored with the run's ability result, which no editor screen shows.
 - The run acts as who started it (`started_by`: the person whose move entered the stage, whoever started the chain when one agent hands to another, or whoever pressed Run again), re-checked for `edit_post` when it runs. A run nobody started (cron, a scheduled publish, a reseat with no one logged in) acts as the post author, only if the author has `edit_posts`. Otherwise the run fails in place (`no_actor`); it never borrows anyone else. → `resolve_run_as_user()`, `resolve_agent_user()`
 - Agents get no extra permissions. The exit transition is authorized against the user the run acts as (`agent_actor_user`), and the transition still checks `user_can( $actor, 'edit_post' )` and the capability for crossing regions, even for agents. Acting as an agent (`agent_actor`) skips only the sequence's own role table, never WordPress capabilities.
 - An agent can't publish by default. An agent move from outside `publish`/`private` into either one is held and fails in place (`publish_held`), even through an `error` route, unless the sequence sets `settings.allow_agent_publish === true` (a real boolean). Even then, the user the run acts as must hold `publish_posts`. While the agent owns the stage, people aren't offered a held route either. → `holds_publication()`, `publication_hold()`, `StatusManager::agent_routed_targets()`
-- From an AI stage, people can take only the routed destinations; any other move is refused (`unrouted_agent_exit`). While a run is pending, or has failed and is offering go-back, no transitions are offered at all.
+- A move held at the publish boundary publishes only when a person makes it, as an ordinary transition: every check applies (`edit_post`, `publish_posts`, the edge's role rule, required tools, required metadata, soft warnings) and the history records the person. An errored run's error is the move's comment unless the person gives one. → `StatusManager::get_agent_held_route()`
+- From an AI stage, people can take only the routed destinations; any other move is refused (`unrouted_agent_exit`). While a run is pending, or has failed for a reason other than a publish hold and is offering go-back, no transitions are offered at all.
 - A person who moves the post while a run is pending gets an `agent_in_progress` soft warning to confirm. If they confirm, the run is abandoned: its outcome is discarded, but any content it already wrote stays.
 - A loop guard stops agents bouncing a post between them forever. The chain counter goes up once per run, right before the exit transition, and a run that doesn't move the post never writes it. Past 10 hops the run fails in place and never takes the `error` route. The counter resets when the post enters the AI stage from a stage with no agent, on Run again, and on a go-back that moves the post. A go-back held for soft warnings, refused or thrown puts the count back, unless something else has written one since. → `_vip_workflows_agent_chain`, `finish()`, `MAX_CHAIN`
 - A run whose stage changed under it (the post moved away, or left and came back with a newer marker) is abandoned without recording a failure. Deleting a marker is compare-and-delete, so it only clears a marker that belongs to the same stage. → `abandon_if_superseded()`
@@ -1126,12 +1133,12 @@ stateDiagram-v2
 
 - `vip-workflows/includes/api/class-sequences-controller.php`: `SequencesController::validate_status_agents()` validates the `agent` config and `meta.stage_eligible`.
 - `vip-workflows/includes/workflow/class-stage-agent-runner.php`: `StageAgentRunner`, with `maybe_dispatch()`, `rerun()`, `finish()`, `outcome_from_result()`, `resolve_run_as_user()`, `resolve_agent_user()`, `holds_publication()`, `publication_hold()`, `abandon_if_superseded()`, `hold_for_warnings()`, `stamp_agent_revision()`, `label_agent_revision()`, `log_token()`, `fail_summary()`, and the constants `MAX_CHAIN` (10) and `PENDING_TTL` (15 minutes).
-- `vip-workflows/includes/workflow/class-status-manager.php`: `StatusManager::transition()` (takes `agent_actor` and `agent_actor_user`; refuses with `unrouted_agent_exit`), `get_available_transitions()`, `agent_routed_targets()`, `has_pending_agent_job()`, `revert_failed_agent_stage()`.
+- `vip-workflows/includes/workflow/class-status-manager.php`: `StatusManager::transition()` (takes `agent_actor` and `agent_actor_user`; refuses with `unrouted_agent_exit`), `get_available_transitions()`, `agent_routed_targets()`, `get_agent_held_route()`, `has_pending_agent_job()`, `revert_failed_agent_stage()`.
 - `vip-workflows/includes/abilities/agents/class-stage-agent.php`: `StageAgent` helpers `read_post()`, `generate()`, `generate_json()`, `rewrite_reply_schema()`, `parse_rewrite_reply()`, `measure_rewrite()`, `copy_edit_violations()`, `describe_rewrite()`, `verdict_token()`, `is_verdict()`, `wrap_untrusted()`, `write_content()`, the constant `BLOCK_CHANGE_PERCENT` (50), block-anchored editorial notes, `check_rate_limit()`, and `REQUEST_TIMEOUT` (180 s).
 - `vip-workflows/includes/abilities/class-ability-executor.php`: `AbilityExecutor`, `AbilityExecutor::execute()`. `vip-workflows/includes/abilities/class-ability-settings.php`: `AbilitySettings::get_options()`.
 - `vip-workflows/includes/workflow/class-co-editing.php`: `CoEditing::is_shared()`, reading VIP Real-Time Collaboration's `RoomPresence`.
 - Cron event: `vip_workflows_run_stage_agent`.
-- Post meta: `_vip_workflows_agent_job` (the marker: `pending`, `failed` or `warnings_pending`, with stage, ability, `queued_at`, `cause`, `from_stage`, `started_by`), `_vip_workflows_agent_last_run`, `_vip_workflows_agent_chain`. Revision meta: `_vip_workflows_agent_actor`.
+- Post meta: `_vip_workflows_agent_job` (the marker: `pending`, `failed` or `warnings_pending`, with stage, ability, `queued_at`, `cause`, `from_stage`, `started_by`, and `held` on a failure held at the publish boundary), `_vip_workflows_agent_last_run`, `_vip_workflows_agent_chain`. Revision meta: `_vip_workflows_agent_actor`.
 - REST: `POST /workflow/post/{id}/agent-rerun` (Run again; the failed job's `can_rerun` says when it's offered) and `POST /workflow/post/{id}/agent-revert` (go back).
 - Error codes: `no_actor`, `no_agent_rerun`, `agent_rerun_conflict`, `agent_revert_conflict`, `publish_held`, `unrouted_agent_exit`, `agent_in_progress` (soft warning), `co_editing`, `concurrent_edit`, `malformed_reply`, `verdict_token_mismatch`, `unknown_verdict`.
 - Sequence setting: `settings.allow_agent_publish`. Capabilities checked: `edit_posts`, `edit_post`, `publish_posts`.
@@ -1215,7 +1222,7 @@ flowchart LR
   - `smart-linking-check`: a stage agent that leaves block notes rather than inserting links.
   - `parsely-trending`: a discovery provider (`recommend` only).
   - A listener on `vip_workflows_discovery_prompts` that attaches cached performance tiers to other providers' prompts.
-  - A recurring poll, every 15 minutes by default and never more often than once a minute, that queues new prompts for scoring.
+  - A recurring poll, while the `ideation` experiment is on, every 15 minutes by default and never more often than once a minute, that queues new prompts for scoring.
 - **Outside calls.** Parse.ly's Content API (`/analytics/posts`, `/related`, plus a local `/search` endpoint class) and Suggestions API (smart links, title suggestions), all through wp-parsely's service classes, which own the hosts and authentication.
 - **Caching.** Results are cached in transients: performance signals for one day, cohorts for `cohort_cache_days`. Queues of items waiting to be warmed are kept in `workflow_parsely_*_queue` options.
 
@@ -1226,7 +1233,7 @@ flowchart LR
 - `smart-linking-check` passes only on `NO_LINKS` (Parse.ly looked and found nothing) or an empty post. Every other API error, including `NO_DATA`, is an error.
 - `performance-check` never hard-blocks a transition. It reads only its cache: a hit shows the tier as a soft warning; a miss shows "still being gathered" as a soft warning and queues a background warm.
 - `performance-check` checks permission against the specific post, because it sends that post's headline, excerpt, tags and permalink to Parse.ly.
-- The poll isn't scheduled, and does nothing, unless Parse.ly is configured and the `parsely-trending` provider is enabled. It's unscheduled when the extension is deactivated.
+- The poll runs only while the `ideation` experiment is on, Parse.ly is configured and the `parsely-trending` provider is enabled. It's unscheduled when the extension is deactivated, the provider is disabled or `ideation` is turned off; removing the credentials leaves it scheduled but doing nothing. Turning `ideation` off also stops the prompt-score warm-up and drops its queue.
 
 **Footguns**
 

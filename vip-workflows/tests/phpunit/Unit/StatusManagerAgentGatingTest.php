@@ -226,12 +226,17 @@ class StatusManagerAgentGatingTest extends TestCase
     }
 
     /**
-     * Stub post + meta for a post sitting in ai_desk with the given job marker.
+     * Stub post + meta for a post sitting in ai_desk with the given job marker,
+     * including the stage and status a crossing reads from the database.
      *
      * @param mixed $job JOB_META value.
      */
     private function stub_post_in_ai_stage( $job ): void
     {
+        global $wpdb;
+        $wpdb = Mockery::mock( 'wpdb' );
+        $this->answer_pre_write_reads( $wpdb );
+
         Functions\when( 'get_post' )->justReturn( $this->create_mock_post( array( 'ID' => 42 ) ) );
         Functions\when( 'get_post_meta' )->alias(
             function ( $post_id, $key, $single = false ) use ( $job ) {
@@ -811,8 +816,9 @@ class StatusManagerAgentGatingTest extends TestCase
      * A route into a publishing stage the sequence has not opted into is held
      * for the agent (StageAgentRunner::holds_publication), and the editor draws
      * it disabled. While the agent owns the stage it is withheld from people
-     * too — here a failed run whose go-back is the one exit — and transition()
-     * refuses it.
+     * too — here a run that failed for a reason of its own, whose go-back is the
+     * one exit — and transition() refuses it. Only a run the publication policy
+     * stopped hands the route to a person (see released_agent_jobs()).
      */
     public function test_publish_held_route_is_refused_while_the_agent_owns_the_stage(): void
     {
@@ -900,6 +906,23 @@ class StatusManagerAgentGatingTest extends TestCase
                     'to_status' => 'review',
                 ),
             ),
+            // The run finished and the policy stopped its move. The origin is
+            // known, so Go back is offered too, but the decision the agent
+            // could not take is a person's now.
+            'publication hold' => array(
+                array(
+                    'stage_key'  => 'ai_desk',
+                    'status'     => 'failed',
+                    'ability_id' => 'x',
+                    'error'      => 'The publishing route was held.',
+                    'from_stage' => 'draft',
+                    'held'       => array(
+                        'to_status' => 'review',
+                        'outcome'   => 'pass',
+                        'comment'   => '',
+                    ),
+                ),
+            ),
         );
     }
 
@@ -955,30 +978,93 @@ class StatusManagerAgentGatingTest extends TestCase
         $this->assertSame( 'forbidden_region_crossing', $result->get_error_code() );
     }
 
-    /** Handback does not waive the role permission on the authored edge. */
-    public function test_released_publish_route_still_requires_transition_permission(): void
+    /**
+     * Handback does not waive the role permission on the authored edge.
+     *
+     * @dataProvider released_agent_jobs
+     * @param mixed $job Released job marker.
+     */
+    public function test_released_publish_route_still_requires_transition_permission( $job ): void
     {
-        $this->stub_post_in_ai_stage( '' );
+        $this->stub_post_in_ai_stage( $job );
         $this->stub_current_user_roles( array( 'editor' ) );
         $this->stub_granted_caps();
         Functions\expect( 'wp_update_post' )->never();
         Functions\expect( 'update_post_meta' )->never();
 
+        // The refusal is the workflow's own rule, so it is written to the audit
+        // trail: one blocked-transition row, with the roles on both sides.
+        Functions\when( 'wp_roles' )->justReturn(
+            (object) array(
+                'role_names' => array(
+                    'editor' => 'Editor',
+                    'legal'  => 'Legal',
+                ),
+            )
+        );
+        Functions\when( 'translate_user_role' )->returnArg();
+
+        $logged = array();
+        global $wpdb;
+        $wpdb = Mockery::mock( 'wpdb' );
+        $wpdb->prefix = 'wp_';
+        $wpdb->shouldReceive( 'insert' )
+            ->once()
+            ->andReturnUsing(
+                function ( $table, $row ) use ( &$logged ) {
+                    $logged = $row;
+                    return true;
+                }
+            );
+
         $sequence = $this->sequence_with_unrouted_edge( 'publish' );
         $sequence->shouldReceive( 'is_transition_allowed' )->andReturn( true );
-        $sequence->shouldReceive( 'get_transition' )->andReturn( array() );
+        $sequence->shouldReceive( 'get_transition' )->andReturn( array( 'allowed_roles' => array( 'legal' ) ) );
         $sequence->shouldReceive( 'can_user_transition' )->andReturn( false );
 
         $result = $this->gated_status_manager( $sequence )->transition( 42, 'review' );
 
         $this->assertInstanceOf( 'WP_Error', $result );
         $this->assertSame( 'forbidden_transition', $result->get_error_code() );
+
+        $this->assertSame( 'transition_blocked', $logged['event_type'] );
+        $this->assertSame( 42, $logged['post_id'] );
+        $this->assertSame( 5, $logged['actor_id'] );
+
+        $data = json_decode( $logged['event_data'], true );
+        $this->assertSame( 'forbidden_transition', $data['code'] );
+        $this->assertSame( 'ai_desk', $data['from_status'] );
+        $this->assertSame( 'review', $data['to_status'] );
+        $this->assertSame( array( 'editor' ), $data['actor_roles'] );
+        $this->assertSame( array( 'legal' ), $data['allowed_roles'] );
+        $this->assertSame(
+            array(
+                'editor' => 'Editor',
+                'legal'  => 'Legal',
+            ),
+            $data['role_names']
+        );
     }
 
-    /** Confirming an agent's warning decision cannot waive a required check. */
-    public function test_released_publish_route_still_runs_required_checks(): void
+    /** A move an agent left for a person, and how the person asks for it. */
+    public static function agent_moves_left_for_a_person(): array
     {
-        $this->stub_post_in_ai_stage( self::released_agent_jobs()['warnings pending'][0] );
+        return array(
+            'warnings pending, confirmed' => array( self::released_agent_jobs()['warnings pending'][0], array( 'acknowledge_warnings' => true ) ),
+            'publication hold'            => array( self::released_agent_jobs()['publication hold'][0], array() ),
+        );
+    }
+
+    /**
+     * Taking a move an agent left for a person cannot waive a required check.
+     *
+     * @dataProvider agent_moves_left_for_a_person
+     * @param array $job     Job marker.
+     * @param array $options Transition options the person sends.
+     */
+    public function test_released_publish_route_still_runs_required_checks( array $job, array $options ): void
+    {
+        $this->stub_post_in_ai_stage( $job );
         $this->stub_current_user_roles( array( 'editor' ) );
         $this->stub_granted_caps();
         Functions\when( 'get_option' )->alias(
@@ -1005,7 +1091,7 @@ class StatusManagerAgentGatingTest extends TestCase
         $sequence->shouldReceive( 'can_user_transition' )->andReturn( true );
         $sequence->shouldReceive( 'get_missing_required_metadata' )->andReturn( array() );
 
-        $result = $this->gated_status_manager( $sequence )->transition( 42, 'review', array( 'acknowledge_warnings' => true ) );
+        $result = $this->gated_status_manager( $sequence )->transition( 42, 'review', $options );
 
         $this->assertInstanceOf( 'WP_Error', $result );
         $this->assertSame( 'tool_check_failed', $result->get_error_code() );

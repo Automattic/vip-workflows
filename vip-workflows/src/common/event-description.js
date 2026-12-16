@@ -228,6 +228,33 @@ export function eventDescription( event ) {
 				toStage( eventData )
 			);
 
+			// Refused for the user's role. The stored reason is the sentence
+			// the user was shown, which tells a reviewer nothing; the roles on
+			// both sides are what the record is for. Names are the ones
+			// copied at write time, so a role renamed since still reads as it
+			// did, and a slug stands in where no name was recorded.
+			if ( 'forbidden_transition' === eventData.code ) {
+				const names = eventData.role_names || {};
+				const list = ( roles ) =>
+					( roles || [] )
+						.map( ( slug ) => names[ slug ] || slug )
+						.join( ', ' );
+
+				return withReason(
+					refused,
+					sprintf(
+						/* translators: 1: the roles the user holds. 2: the roles the transition allows. */
+						__(
+							'role not allowed (user has %1$s; transition allows %2$s)',
+							'vip-workflows'
+						),
+						list( eventData.actor_roles ) ||
+							__( 'no role', 'vip-workflows' ),
+						list( eventData.allowed_roles )
+					)
+				);
+			}
+
 			if ( eventData.reason ) {
 				return withReason( refused, eventData.reason );
 			}
@@ -368,8 +395,10 @@ export function eventDescription( event ) {
 			return __( 'Sequence deactivated', 'vip-workflows' );
 
 		// The nightly prune. Counts are the whole story when it worked; when a
-		// DELETE failed the count is null and the error is what a reader needs,
-		// so say that instead of printing "0 deleted" over a broken run.
+		// DELETE failed, the error is what a reader needs, so say that instead
+		// of printing a count over a broken run. A run that stopped at its
+		// budget says so: the rest is a follow-up's, and a reader watching a
+		// backlog go down should know this is not the end.
 		case 'maintenance.cleanup': {
 			if ( eventData.errors?.length ) {
 				return sprintf(
@@ -382,6 +411,19 @@ export function eventDescription( event ) {
 			const deleted =
 				( eventData.ability_results_deleted ?? 0 ) +
 				( eventData.events_deleted ?? 0 );
+
+			if ( eventData.more_remaining ) {
+				return sprintf(
+					/* translators: %d: number of expired rows deleted. */
+					_n(
+						'Cleanup removed %d expired row. More are queued.',
+						'Cleanup removed %d expired rows. More are queued.',
+						deleted,
+						'vip-workflows'
+					),
+					deleted
+				);
+			}
 
 			return sprintf(
 				/* translators: %d: number of expired rows deleted. */

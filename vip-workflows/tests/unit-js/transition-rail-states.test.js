@@ -502,3 +502,73 @@ describe( 'TransitionRail degenerate states', () => {
 		expect( button ).toHaveAttribute( 'aria-disabled', 'true' );
 	} );
 } );
+
+describe( 'TransitionRail on a move held at the publish boundary', () => {
+	const heldRail = () =>
+		renderRail( {
+			current: {
+				key: 'ai_desk',
+				label: 'AI Desk',
+				agent: {
+					ability_id: 'test/desk-agent',
+					routing: { pass: 'live', fail: 'review' },
+				},
+			},
+			transitions: [
+				{ to: 'live', label: 'Publish' },
+				{ to: 'review', label: 'Send to review' },
+			],
+			agentFailed: true,
+			agentHeld: { to: 'live', label: 'Live', outcome: 'pass' },
+		} );
+
+	it( 'offers the held move and the other route as live buttons', async () => {
+		await heldRail();
+
+		expect(
+			screen.getByRole( 'button', { name: 'Publish' } )
+		).toBeEnabled();
+		expect(
+			screen.getByRole( 'button', { name: 'Send to review' } )
+		).toBeEnabled();
+	} );
+
+	it( 'marks the held move with the outcome that chose it, and says so', async () => {
+		await heldRail();
+
+		const held = screen.getByRole( 'button', { name: 'Publish' } );
+		const other = screen.getByRole( 'button', { name: 'Send to review' } );
+
+		expect(
+			held.querySelector( '.vip-workflows-rail__outcome--pass' )
+		).toBeInTheDocument();
+		expect(
+			other.querySelector( '.vip-workflows-rail__outcome' )
+		).not.toBeInTheDocument();
+
+		// One line, under the held move only.
+		const help = screen.getByText( 'The AI agent chose this move.' );
+		expect( held.closest( '.vip-workflows-rail__group' ) ).toContainElement(
+			help
+		);
+		expect( held ).toHaveAccessibleDescription(
+			'The AI agent chose this move.'
+		);
+	} );
+
+	it( 'marks nothing when no move is held', async () => {
+		await renderRail( {
+			transitions: [
+				{ to: 'live', label: 'Publish' },
+				{ to: 'review', label: 'Send to review' },
+			],
+		} );
+
+		expect(
+			document.querySelector( '.vip-workflows-rail__outcome' )
+		).not.toBeInTheDocument();
+		expect(
+			screen.queryByText( 'The AI agent chose this move.' )
+		).not.toBeInTheDocument();
+	} );
+} );

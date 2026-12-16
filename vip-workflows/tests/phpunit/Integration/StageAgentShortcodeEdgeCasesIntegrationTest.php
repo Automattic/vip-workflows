@@ -215,8 +215,10 @@ class StageAgentShortcodeEdgeCasesIntegrationTest extends TestCase
     }
 
     /**
-     * kses decodes `&copy;`, and a shortcode's callback receives its
-     * attributes literally, so the save would change what the callback gets.
+     * A shortcode's callback receives its attributes literally, so a save
+     * that changes an entity in one changes what the callback gets. Whether
+     * kses changes `&copy;` depends on the WordPress version, so a `pre_kses`
+     * filter makes that change here.
      *
      * @dataProvider provide_registration
      */
@@ -225,7 +227,9 @@ class StageAgentShortcodeEdgeCasesIntegrationTest extends TestCase
         $tag    = 'preservation_promo';
         $before = self::BODY . '[' . $tag . ' id="&copy;"]';
         $after  = str_replace( 'aproved', 'approved', $before );
+        $decode = static fn( $content ) => str_replace( '&copy;', '©', $content );
         add_shortcode( $tag, static fn( $attributes ) => 'id:' . $attributes['id'] );
+        add_filter( 'pre_kses', $decode );
 
         try {
             $this->assertStringEndsWith( 'id:&copy;', do_shortcode( $before ) );
@@ -239,6 +243,7 @@ class StageAgentShortcodeEdgeCasesIntegrationTest extends TestCase
             $this->assertStringEndsWith( '[' . $tag . ' id="©"]', $report['content'] );
             $this->assertContains( 'unpreservable_markup', StageAgent::copy_edit_violations( $report, 15 ) );
         } finally {
+            remove_filter( 'pre_kses', $decode );
             remove_shortcode( $tag );
         }
     }

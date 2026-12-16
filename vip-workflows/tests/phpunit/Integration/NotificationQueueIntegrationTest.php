@@ -424,20 +424,33 @@ class NotificationQueueIntegrationTest extends TestCase {
 	}
 
 	/**
-	 * An email channel that resolves no recipients has nothing to deliver, which
-	 * is not a failed send: the job completes, and the server log names the
-	 * channel and the post.
+	 * Give the post under test an author with a known address.
+	 *
+	 * @return string The author's email address.
 	 */
-	public function test_an_email_job_with_no_recipients_completes_and_is_logged(): void {
-		$dispatcher = Plugin::get_instance()->get_module( 'notifications' );
-		$email      = $dispatcher->get_channel( 'email' );
-		$this->assertNotNull( $email );
+	private function give_the_post_an_author(): string {
+		$author_id = (int) self::factory()->user->create(
+			array(
+				'role'       => 'author',
+				'user_email' => 'post-author@example.org',
+			)
+		);
+		wp_update_post(
+			array(
+				'ID'          => $this->post_id,
+				'post_author' => $author_id,
+			)
+		);
 
-		// "Notify author" alone: the job carries no author ID, so nobody is emailed.
-		$email->update_settings( array( 'notify_author' => true ) );
-		$this->assertTrue( $email->is_configured() );
+		return 'post-author@example.org';
+	}
 
-		$mails = array();
+	/**
+	 * Record each email instead of sending it.
+	 *
+	 * @param array<int, array<string, mixed>> $mails Filled with each email's attributes.
+	 */
+	private function record_mail( array &$mails ): void {
 		add_filter(
 			'pre_wp_mail',
 			static function ( $short_circuit, $atts ) use ( &$mails ) {
@@ -447,8 +460,71 @@ class NotificationQueueIntegrationTest extends TestCase {
 			10,
 			2
 		);
+	}
+
+	public function test_notify_post_author_alone_emails_the_author_on_a_stage_change(): void {
+		$email = Plugin::get_instance()->get_module( 'notifications' )->get_channel( 'email' );
+		$this->assertNotNull( $email );
+		$email->update_settings( array( 'notify_author' => true ) );
+
+		$mails = array();
+		$this->record_mail( $mails );
 
 		$this->seed( 'email' );
+		$this->give_the_post_an_author();
+		$this->assertTrue( ( new StatusManager() )->transition( $this->post_id, 'copy_desk' ) );
+
+		$jobs = $this->pending_jobs();
+		$this->assertCount( 1, $jobs );
+		$action_id = (int) key( $jobs );
+		\ActionScheduler::runner()->process_action( $action_id );
+
+		$this->assertSame( \ActionScheduler_Store::STATUS_COMPLETE, \ActionScheduler::store()->get_status( (string) $action_id ) );
+		$this->assertSame( array( 'post-author@example.org' ), array_column( $mails, 'to' ) );
+	}
+
+	public function test_notify_post_author_alone_emails_the_author_on_go_live(): void {
+		$dispatcher = Plugin::get_instance()->get_module( 'notifications' );
+		$email      = $dispatcher->get_channel( 'email' );
+		$this->assertNotNull( $email );
+		$email->update_settings( array( 'notify_author' => true ) );
+
+		$mails = array();
+		$this->record_mail( $mails );
+
+		$this->seed( 'email' );
+		$this->give_the_post_an_author();
+
+		$dispatcher->handle_async_send( 'email', 'published', array( 'post_id' => $this->post_id ) );
+
+		$this->assertSame( array( 'post-author@example.org' ), array_column( $mails, 'to' ) );
+	}
+
+	/**
+	 * An email channel that resolves no recipients has nothing to deliver, which
+	 * is not a failed send: the job completes, and the server log names the
+	 * channel and the post.
+	 */
+	public function test_an_email_job_with_no_recipients_completes_and_is_logged(): void {
+		$dispatcher = Plugin::get_instance()->get_module( 'notifications' );
+		$email      = $dispatcher->get_channel( 'email' );
+		$this->assertNotNull( $email );
+
+		// "Notify author" alone, and the author's account is gone: nobody to email.
+		$email->update_settings( array( 'notify_author' => true ) );
+		$this->assertTrue( $email->is_configured() );
+
+		$mails = array();
+		$this->record_mail( $mails );
+
+		$this->seed( 'email' );
+		wp_update_post(
+			array(
+				'ID'          => $this->post_id,
+				'post_author' => 999999,
+			)
+		);
+		$this->assertFalse( get_userdata( 999999 ) );
 		$this->assertTrue( ( new StatusManager() )->transition( $this->post_id, 'copy_desk' ) );
 
 		$jobs = $this->pending_jobs();
@@ -565,6 +641,17 @@ class NotificationQueueIntegrationTest extends TestCase {
 		$this->assertWPError( $result );
 		$this->assertSame( 'draft', get_post_status( $this->post_id ), 'The status write was rolled back.' );
 		$this->assertSame( $fired, did_action( 'vip_workflows_status_transition' ), 'The stage-change event did not fire.' );
+		$this->assertSame( array(), $this->pending_jobs() );
+	}
+
+	public function test_a_transition_queues_nothing_for_an_email_channel_with_no_saved_settings(): void {
+		$email = Plugin::get_instance()->get_module( 'notifications' )->get_channel( 'email' );
+		$this->assertNotNull( $email );
+		$this->assertSame( array(), $email->get_settings() );
+
+		$this->seed( 'email' );
+		$this->assertTrue( ( new StatusManager() )->transition( $this->post_id, 'copy_desk' ) );
+
 		$this->assertSame( array(), $this->pending_jobs() );
 	}
 }

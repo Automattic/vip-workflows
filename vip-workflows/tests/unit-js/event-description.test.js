@@ -275,6 +275,51 @@ describe( 'eventSummary', () => {
 	} );
 } );
 
+describe( 'eventDescription for a cleanup run', () => {
+	it( 'adds up what the run removed from both tables', () => {
+		expect(
+			describeEvent( 'maintenance.cleanup', {
+				ability_results_deleted: 4,
+				events_deleted: 2100,
+				errors: [],
+				more_remaining: false,
+			} )
+		).toBe( 'Cleanup removed 2104 expired rows' );
+	} );
+
+	it( 'says more are queued when the run stopped at its budget', () => {
+		expect(
+			describeEvent( 'maintenance.cleanup', {
+				ability_results_deleted: 0,
+				events_deleted: 50000,
+				errors: [],
+				more_remaining: true,
+			} )
+		).toBe( 'Cleanup removed 50000 expired rows. More are queued.' );
+	} );
+
+	it( 'reads a run recorded before follow-ups as a finished one', () => {
+		expect(
+			describeEvent( 'maintenance.cleanup', {
+				ability_results_deleted: 1,
+				events_deleted: 0,
+				errors: [],
+			} )
+		).toBe( 'Cleanup removed 1 expired row' );
+	} );
+
+	it( 'leads with the error when a delete failed', () => {
+		expect(
+			describeEvent( 'maintenance.cleanup', {
+				ability_results_deleted: null,
+				events_deleted: 3,
+				errors: [ 'Lock wait timeout exceeded' ],
+				more_remaining: false,
+			} )
+		).toBe( 'Cleanup failed: Lock wait timeout exceeded' );
+	} );
+} );
+
 describe( 'sequence events', () => {
 	const changes = {
 		stages_added: [ { key: 'legal', label: 'Legal review' } ],
@@ -350,5 +395,62 @@ describe( 'sequence events', () => {
 		expect(
 			describeEvent( 'sequence.updated', { statuses_count: 5 } )
 		).toBe( 'Sequence updated, now 5 stages' );
+	} );
+} );
+
+describe( 'eventDescription for a transition refused for the user’s role', () => {
+	const refusal = ( overrides = {} ) => ( {
+		from_status: 'status_2',
+		to_status: 'status_3',
+		from_label: 'Legal review',
+		to_label: 'Approved',
+		reason: 'Sorry, you are not allowed to make this transition.',
+		code: 'forbidden_transition',
+		actor_roles: [ 'author' ],
+		allowed_roles: [ 'editor', 'legal' ],
+		role_names: { author: 'Author', editor: 'Editor', legal: 'Legal' },
+		hard_failures: [],
+		soft_warnings: [],
+		...overrides,
+	} );
+
+	it( 'names the roles on both sides, not the sentence the user was shown', () => {
+		expect( describeEvent( 'transition_blocked', refusal() ) ).toBe(
+			'Transition from Legal review to Approved was blocked: role not allowed (user has Author; transition allows Editor, Legal)'
+		);
+	} );
+
+	it( 'falls back to the slug for a role with no recorded name', () => {
+		expect(
+			describeEvent(
+				'transition_blocked',
+				refusal( { role_names: { editor: 'Editor' } } )
+			)
+		).toBe(
+			'Transition from Legal review to Approved was blocked: role not allowed (user has author; transition allows Editor, legal)'
+		);
+	} );
+
+	it( 'says so when the user holds no role', () => {
+		expect(
+			describeEvent(
+				'transition_blocked',
+				refusal( { actor_roles: [] } )
+			)
+		).toBe(
+			'Transition from Legal review to Approved was blocked: role not allowed (user has no role; transition allows Editor, Legal)'
+		);
+	} );
+
+	it( 'leaves every other blocked transition with its own reason', () => {
+		expect(
+			describeEvent( 'transition_blocked', {
+				from_label: 'Legal review',
+				to_label: 'Approved',
+				reason: 'Required fields are empty: Byline',
+			} )
+		).toBe(
+			'Transition from Legal review to Approved was blocked: Required fields are empty: Byline'
+		);
 	} );
 } );

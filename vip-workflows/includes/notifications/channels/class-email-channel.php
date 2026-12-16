@@ -53,12 +53,8 @@ class EmailChannel extends NotificationChannel {
 	public function is_configured(): bool {
 		$settings = $this->get_settings();
 
-		// If no settings saved yet, consider configured with defaults (author + admins).
-		if ( empty( $settings ) ) {
-			return true;
-		}
-
-		// Configured if at least one recipient type is enabled.
+		// Configured if at least one recipient type is enabled. With nothing
+		// saved, none is.
 		return ! empty( $settings['notify_author'] )
 		|| ! empty( $settings['notify_admins'] )
 		|| ! empty( $settings['additional_recipients'] );
