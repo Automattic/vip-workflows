@@ -423,7 +423,7 @@ class WorkflowControllerTest extends TestCase
         $status_manager->shouldReceive( 'get_current_status' )->with( 42 )->andReturn( $current_status );
         $status_manager->shouldReceive( 'get_available_transitions' )->with( 42 )->andReturn( array() );
         $status_manager->shouldReceive( 'has_pending_agent_job' )->with( 42, $current_status['key'] ?? '' )->andReturn( $agent_pending );
-        // No stage change on record, so the payload carries no agent note.
+        // No stage change on record, so the payload carries no agent exit reason.
         $status_manager->shouldReceive( 'get_transition_history' )->andReturn( array() );
         // An enrolled post is offered the sequences it could move to as well:
         // the editor sidebar draws its workflow as a picker, and re-assignment
