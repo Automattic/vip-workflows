@@ -3410,6 +3410,9 @@ class StatusManager {
 	/**
 	 * Log a blocked transition to the audit trail.
 	 *
+	 * The row's `code` is the error's own code, so each kind of refusal can be
+	 * told from the others without reading the reason.
+	 *
 	 * @param int       $post_id     Post ID.
 	 * @param string    $from_status Current status.
 	 * @param string    $to_status   Target status.
@@ -3430,6 +3433,7 @@ class StatusManager {
 				'event_type' => 'transition_blocked',
 				'event_data' => wp_json_encode(
 					array(
+						'code'          => $error->get_error_code(),
 						'from_status'   => $from_status,
 						'to_status'     => $to_status,
 						'from_label'    => self::snapshot_stage_label( $sequence, $from_status ),
@@ -3456,7 +3460,7 @@ class StatusManager {
 	 * the record says.
 	 *
 	 * @param  array|null $transition_config The refused transition's authored config.
-	 * @return array{code: string, actor_roles: string[], allowed_roles: string[], role_names: array<string, string>}
+	 * @return array{actor_roles: string[], allowed_roles: string[], role_names: array<string, string>}
 	 */
 	private function role_refusal_details( ?array $transition_config ): array {
 		$user          = get_userdata( get_current_user_id() );
@@ -3470,7 +3474,6 @@ class StatusManager {
 		}
 
 		return array(
-			'code'          => 'forbidden_transition',
 			'actor_roles'   => $actor_roles,
 			'allowed_roles' => $allowed_roles,
 			'role_names'    => $role_names,
