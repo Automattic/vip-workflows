@@ -1,5 +1,5 @@
 /**
- * The Workflow panel's note from a stage agent.
+ * The Workflow panel's exit reason from a stage agent.
  *
  * An agent that sends a post back leaves its reason as the move's comment, and
  * only the history showed it. The panel now carries it for as long as the
@@ -67,7 +67,7 @@ const STATUS_PATH = '/vip-workflows/v1/workflow/post/42/status';
 const REASON =
 	'The edit was larger than a copy edit: it changed 19% of the words (limit 15%). Nothing was written; review the post and copy-edit it by hand.';
 
-const statusWith = ( agentNote ) => ( {
+const statusWith = ( agentExitReason ) => ( {
 	has_workflow: true,
 	sequence: { id: 1, name: 'AI Flow' },
 	current: {
@@ -86,7 +86,7 @@ const statusWith = ( agentNote ) => ( {
 	],
 	agent_pending: false,
 	agent_job: null,
-	agent_note: agentNote,
+	agent_exit_reason: agentExitReason,
 	can_remove: false,
 } );
 
@@ -114,7 +114,7 @@ async function renderPanel( payload ) {
 	);
 }
 
-describe( 'WorkflowPanel note from a stage agent', () => {
+describe( 'WorkflowPanel exit reason from a stage agent', () => {
 	beforeEach( () => {
 		apiFetch.mockReset();
 		seedEditorStore();
@@ -130,12 +130,14 @@ describe( 'WorkflowPanel note from a stage agent', () => {
 			} )
 		);
 
-		const note = document.querySelector(
-			'.vip-workflows-panel__agent-note'
+		const exitReason = document.querySelector(
+			'.vip-workflows-panel__agent-exit-reason'
 		);
-		expect( note ).toBeInTheDocument();
-		expect( note ).toHaveTextContent( 'Copy edit moved this post here.' );
-		expect( note ).toHaveTextContent( REASON );
+		expect( exitReason ).toBeInTheDocument();
+		expect( exitReason ).toHaveTextContent(
+			'Copy edit moved this post here.'
+		);
+		expect( exitReason ).toHaveTextContent( REASON );
 	} );
 
 	it( 'names no agent it cannot name', async () => {
@@ -153,11 +155,11 @@ describe( 'WorkflowPanel note from a stage agent', () => {
 		).toBeInTheDocument();
 	} );
 
-	it( 'shows no note when the post’s last move was not an agent’s', async () => {
+	it( 'shows no exit reason when the post’s last move was not an agent’s', async () => {
 		await renderPanel( statusWith( null ) );
 
 		expect(
-			document.querySelector( '.vip-workflows-panel__agent-note' )
+			document.querySelector( '.vip-workflows-panel__agent-exit-reason' )
 		).not.toBeInTheDocument();
 	} );
 } );

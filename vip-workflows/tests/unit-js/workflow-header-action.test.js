@@ -2068,18 +2068,20 @@ describe( 'WorkflowHeaderAction', () => {
 	 * did, so the next person to open it is told why it is where it is, in an
 	 * editor notice that needs no panel open.
 	 */
-	describe( 'the note a stage agent left with its move', () => {
-		const AGENT_NOTE = {
+	describe( 'the exit reason a stage agent left with its move', () => {
+		const AGENT_EXIT_REASON = {
 			ability_id: 'workflow-agent-copy-edit/copy-edit',
 			label: 'Copy edit',
 			comment:
 				'The edit was larger than a copy edit: it changed 19% of the words (limit 15%).',
 			created_at: '2026-12-03 12:00:00',
 		};
-		const NOTICE_ID = 'vip-workflows-agent-note';
+		const NOTICE_ID = 'vip-workflows-agent-exit-reason';
 
 		it( 'tells the person why the agent moved the post here', async () => {
-			await renderHeader( statusResponse( { agent_note: AGENT_NOTE } ) );
+			await renderHeader(
+				statusResponse( { agent_exit_reason: AGENT_EXIT_REASON } )
+			);
 
 			await waitFor( () =>
 				expect( createInfoNotice ).toHaveBeenCalledWith(
@@ -2095,7 +2097,7 @@ describe( 'WorkflowHeaderAction', () => {
 		it( 'names no agent it cannot name', async () => {
 			await renderHeader(
 				statusResponse( {
-					agent_note: { ...AGENT_NOTE, label: '' },
+					agent_exit_reason: { ...AGENT_EXIT_REASON, label: '' },
 				} )
 			);
 
@@ -2108,14 +2110,18 @@ describe( 'WorkflowHeaderAction', () => {
 		} );
 
 		it( 'says it once, however often the status is read', async () => {
-			await renderHeader( statusResponse( { agent_note: AGENT_NOTE } ) );
+			await renderHeader(
+				statusResponse( { agent_exit_reason: AGENT_EXIT_REASON } )
+			);
 			await waitFor( () =>
 				expect( createInfoNotice ).toHaveBeenCalledTimes( 1 )
 			);
 
 			await act( async () => {
 				dispatch( STORE_NAME ).receiveWorkflowStatus(
-					statusResponse( { agent_note: { ...AGENT_NOTE } } )
+					statusResponse( {
+						agent_exit_reason: { ...AGENT_EXIT_REASON },
+					} )
 				);
 			} );
 
@@ -2123,7 +2129,9 @@ describe( 'WorkflowHeaderAction', () => {
 		} );
 
 		it( 'takes the notice down once the post has moved on', async () => {
-			await renderHeader( statusResponse( { agent_note: AGENT_NOTE } ) );
+			await renderHeader(
+				statusResponse( { agent_exit_reason: AGENT_EXIT_REASON } )
+			);
 			await waitFor( () =>
 				expect( createInfoNotice ).toHaveBeenCalledTimes( 1 )
 			);
@@ -2131,15 +2139,15 @@ describe( 'WorkflowHeaderAction', () => {
 
 			await act( async () => {
 				dispatch( STORE_NAME ).receiveWorkflowStatus(
-					statusResponse( { agent_note: null } )
+					statusResponse( { agent_exit_reason: null } )
 				);
 			} );
 
 			expect( removeNotice ).toHaveBeenCalledWith( NOTICE_ID );
 		} );
 
-		it( 'says nothing when there is no note', async () => {
-			await renderHeader( statusResponse( { agent_note: null } ) );
+		it( 'says nothing when there is no exit reason', async () => {
+			await renderHeader( statusResponse( { agent_exit_reason: null } ) );
 			await act( async () => {} );
 
 			expect( createInfoNotice ).not.toHaveBeenCalled();

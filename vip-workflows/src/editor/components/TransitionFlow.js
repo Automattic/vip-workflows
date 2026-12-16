@@ -79,7 +79,7 @@ const AGENT_REFRESH_NOTICE_ID = 'vip-workflows-agent-refresh';
  *
  * @type {string}
  */
-const AGENT_NOTE_NOTICE_ID = 'vip-workflows-agent-note';
+const AGENT_EXIT_REASON_NOTICE_ID = 'vip-workflows-agent-exit-reason';
 
 /**
  * The code a move is abandoned under when the author backs out of one of its
@@ -289,37 +289,37 @@ export function TransitionFlow() {
 	// as it did — so the next person sends it again and gets the same answer.
 	// An editor notice rather than something drawn in the panel alone, which
 	// is closed until someone opens it. Keyed on the move, so a poll that
-	// reads the same note says nothing new, and a later move by the same
+	// reads the same reason says nothing new, and a later move by the same
 	// agent is told again. Taken down when the post moves on.
-	const agentNote = workflow?.agent_note;
-	const agentNoteKey = agentNote?.comment
-		? `${ agentNote.created_at }|${ agentNote.ability_id }|${ agentNote.comment }`
+	const agentExitReason = workflow?.agent_exit_reason;
+	const agentExitReasonKey = agentExitReason?.comment
+		? `${ agentExitReason.created_at }|${ agentExitReason.ability_id }|${ agentExitReason.comment }`
 		: '';
-	const shownAgentNoteRef = useRef( '' );
+	const shownAgentExitReasonRef = useRef( '' );
 	useEffect( () => {
-		if ( agentNoteKey === shownAgentNoteRef.current ) {
+		if ( agentExitReasonKey === shownAgentExitReasonRef.current ) {
 			return;
 		}
-		const hadNote = '' !== shownAgentNoteRef.current;
-		shownAgentNoteRef.current = agentNoteKey;
+		const hadReason = '' !== shownAgentExitReasonRef.current;
+		shownAgentExitReasonRef.current = agentExitReasonKey;
 
-		if ( ! agentNoteKey ) {
-			if ( hadNote ) {
-				removeNotice( AGENT_NOTE_NOTICE_ID );
+		if ( ! agentExitReasonKey ) {
+			if ( hadReason ) {
+				removeNotice( AGENT_EXIT_REASON_NOTICE_ID );
 			}
 			return;
 		}
 
 		createInfoNotice(
-			agentNote.label
+			agentExitReason.label
 				? sprintf(
 						/* translators: 1: the agent's name, e.g. "Copy edit". 2: the reason the agent gave. */
 						__(
 							'%1$s moved this post here: %2$s',
 							'vip-workflows'
 						),
-						agentNote.label,
-						agentNote.comment
+						agentExitReason.label,
+						agentExitReason.comment
 					)
 				: sprintf(
 						/* translators: %s: the reason the agent gave. */
@@ -327,12 +327,12 @@ export function TransitionFlow() {
 							'An AI agent moved this post here: %s',
 							'vip-workflows'
 						),
-						agentNote.comment
+						agentExitReason.comment
 					),
-			{ id: AGENT_NOTE_NOTICE_ID, isDismissible: true }
+			{ id: AGENT_EXIT_REASON_NOTICE_ID, isDismissible: true }
 		);
-		// eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the note's identity; the note object is a new one on every status read
-	}, [ agentNoteKey, createInfoNotice, removeNotice ] );
+		// eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the reason's identity; the object is a new one on every status read
+	}, [ agentExitReasonKey, createInfoNotice, removeNotice ] );
 
 	// While an agent is working, poll so every surface picks up the outcome
 	// (transition away, or fail-in-place) without a manual reload.

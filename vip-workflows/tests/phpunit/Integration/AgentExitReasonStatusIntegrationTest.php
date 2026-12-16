@@ -25,9 +25,9 @@ use VIPWorkflows\Workflow\StageAgentRunner;
 use VIPWorkflows\Workflow\StatusManager;
 
 /**
- * Real-WordPress tests for the agent's note in the status payload.
+ * Real-WordPress tests for the agent's exit reason in the status payload.
  */
-class AgentNoteStatusIntegrationTest extends TestCase
+class AgentExitReasonStatusIntegrationTest extends TestCase
 {
 	/**
 	 * Sequence ID.
@@ -52,8 +52,8 @@ class AgentNoteStatusIntegrationTest extends TestCase
 		// Every stage on the draft side: fail sends the post back to Drafting,
 		// pass sends it on to Review, and an error goes to Review too.
 		$this->sequence_id = (int) ( new SequenceRepository() )->create(
-			'Agent Note Flow',
-			'agent-note-flow',
+			'Agent Exit Reason Flow',
+			'agent-exit-reason-flow',
 			'',
 			array(
 				'post_types' => array( 'post' ),
@@ -222,14 +222,14 @@ class AgentNoteStatusIntegrationTest extends TestCase
 
 		$this->assertSame( 'drafting', get_post_meta( $post_id, StatusManager::STAGE_META_KEY, true ) );
 
-		$note = $this->status_as( $post_id, $this->editor_id )['agent_note'];
+		$exit_reason = $this->status_as( $post_id, $this->editor_id )['agent_exit_reason'];
 
-		$this->assertSame( $reason, $note['comment'] );
-		$this->assertSame( 'test/desk-agent', $note['ability_id'] );
-		$this->assertNotEmpty( $note['created_at'] );
+		$this->assertSame( $reason, $exit_reason['comment'] );
+		$this->assertSame( 'test/desk-agent', $exit_reason['ability_id'] );
+		$this->assertNotEmpty( $exit_reason['created_at'] );
 
 		// Who moved the post, why and when: what the editor reads, and no more.
-		$this->assertSame( array( 'ability_id', 'label', 'comment', 'created_at' ), array_keys( $note ) );
+		$this->assertSame( array( 'ability_id', 'label', 'comment', 'created_at' ), array_keys( $exit_reason ) );
 	}
 
 	/**
@@ -243,31 +243,31 @@ class AgentNoteStatusIntegrationTest extends TestCase
 
 		$this->assertSame( 'review', get_post_meta( $post_id, StatusManager::STAGE_META_KEY, true ), 'The error route moved the post.' );
 
-		$note = $this->status_as( $post_id, $this->editor_id )['agent_note'];
+		$exit_reason = $this->status_as( $post_id, $this->editor_id )['agent_exit_reason'];
 
-		$this->assertSame( 'The agent returned an unrecognized result.', $note['comment'] );
-		$this->assertSame( 'test/desk-agent', $note['ability_id'] );
+		$this->assertSame( 'The agent returned an unrecognized result.', $exit_reason['comment'] );
+		$this->assertSame( 'test/desk-agent', $exit_reason['ability_id'] );
 	}
 
 	/**
 	 * A pass carries no reason, so there is nothing to say.
 	 */
-	public function test_a_move_with_no_reason_carries_no_note(): void
+	public function test_a_move_with_no_reason_carries_no_exit_reason(): void
 	{
 		$post_id = $this->make_post_the_agent_moved( $this->verdict_executor( 'pass', 'Looks fine.' ) );
 
 		$this->assertSame( 'review', get_post_meta( $post_id, StatusManager::STAGE_META_KEY, true ) );
-		$this->assertNull( $this->status_as( $post_id, $this->editor_id )['agent_note'] );
+		$this->assertNull( $this->status_as( $post_id, $this->editor_id )['agent_exit_reason'] );
 	}
 
 	/**
-	 * The note is about the move that brought the post here. Once a person
+	 * The exit reason is about the move that brought the post here. Once a person
 	 * moves the post, it is gone.
 	 */
-	public function test_the_note_goes_once_a_person_moves_the_post(): void
+	public function test_the_exit_reason_goes_once_a_person_moves_the_post(): void
 	{
 		$post_id = $this->make_post_the_agent_moved( $this->verdict_executor( 'fail', 'Two quotes are unattributed.' ) );
-		$this->assertNotNull( $this->status_as( $post_id, $this->editor_id )['agent_note'] );
+		$this->assertNotNull( $this->status_as( $post_id, $this->editor_id )['agent_exit_reason'] );
 
 		// The editor sends it to the copy desk again: the agent is pending, and
 		// the last move is the editor's.
@@ -275,19 +275,19 @@ class AgentNoteStatusIntegrationTest extends TestCase
 		$request->set_param( 'to_status', 'copy_desk' );
 		$this->assertSame( 200, rest_do_request( $request )->get_status() );
 
-		$this->assertNull( $this->status_as( $post_id, $this->editor_id )['agent_note'] );
+		$this->assertNull( $this->status_as( $post_id, $this->editor_id )['agent_exit_reason'] );
 	}
 
 	/**
-	 * An old note does not come back when a person's move returns the post to
+	 * An old exit reason does not come back when a person's move returns the post to
 	 * the stage the agent once sent it to. The agent sends the post back to
 	 * Drafting, the editor sends it on, the agent passes it to Review, and the
 	 * editor asks for changes: the post is at Drafting again, by the editor.
 	 */
-	public function test_an_old_note_does_not_come_back_when_a_person_returns_the_post(): void
+	public function test_an_old_exit_reason_does_not_come_back_when_a_person_returns_the_post(): void
 	{
 		$post_id = $this->make_post_the_agent_moved( $this->verdict_executor( 'fail', 'Two quotes are unattributed.' ) );
-		$this->assertNotNull( $this->status_as( $post_id, $this->editor_id )['agent_note'] );
+		$this->assertNotNull( $this->status_as( $post_id, $this->editor_id )['agent_exit_reason'] );
 
 		$request = new \WP_REST_Request( 'POST', "/vip-workflows/v1/workflow/post/{$post_id}/transition" );
 		$request->set_param( 'to_status', 'copy_desk' );
@@ -303,7 +303,7 @@ class AgentNoteStatusIntegrationTest extends TestCase
 		$this->assertSame( 200, rest_do_request( $request )->get_status() );
 		$this->assertSame( 'drafting', get_post_meta( $post_id, StatusManager::STAGE_META_KEY, true ) );
 
-		$this->assertNull( $this->status_as( $post_id, $this->editor_id )['agent_note'] );
+		$this->assertNull( $this->status_as( $post_id, $this->editor_id )['agent_exit_reason'] );
 	}
 
 	/**
@@ -332,41 +332,41 @@ class AgentNoteStatusIntegrationTest extends TestCase
 	/**
 	 * The agent sent the post back to Drafting, and the workflow that is added
 	 * again seats it at Drafting. The post is where the agent sent it, so the
-	 * note is still there.
+	 * exit reason is still there.
 	 */
-	public function test_the_note_stays_when_the_workflow_is_added_again_at_the_same_stage(): void
+	public function test_the_exit_reason_stays_when_the_workflow_is_added_again_at_the_same_stage(): void
 	{
 		$post_id = $this->make_post_the_agent_moved( $this->verdict_executor( 'fail', 'Two quotes are unattributed.' ) );
 
 		$this->remove_the_workflow_and_add_it_again( $post_id );
 
-		$note = $this->status_as( $post_id, $this->editor_id )['agent_note'];
+		$exit_reason = $this->status_as( $post_id, $this->editor_id )['agent_exit_reason'];
 
-		$this->assertSame( 'Two quotes are unattributed.', $note['comment'] );
+		$this->assertSame( 'Two quotes are unattributed.', $exit_reason['comment'] );
 	}
 
 	/**
 	 * The agent's error route sent the post to Review, and the workflow that is
 	 * added again seats it at Drafting. The agent did not send the post there,
-	 * so the note is gone.
+	 * so the exit reason is gone.
 	 */
-	public function test_the_note_goes_when_the_workflow_is_added_again_at_another_stage(): void
+	public function test_the_exit_reason_goes_when_the_workflow_is_added_again_at_another_stage(): void
 	{
 		$post_id = $this->make_post_the_agent_moved( $this->verdict_executor( 'unsure', 'Not a verdict.' ) );
 
 		$this->assertSame( 'review', get_post_meta( $post_id, StatusManager::STAGE_META_KEY, true ) );
-		$this->assertNotNull( $this->status_as( $post_id, $this->editor_id )['agent_note'] );
+		$this->assertNotNull( $this->status_as( $post_id, $this->editor_id )['agent_exit_reason'] );
 
 		$this->remove_the_workflow_and_add_it_again( $post_id );
 
-		$this->assertNull( $this->status_as( $post_id, $this->editor_id )['agent_note'] );
+		$this->assertNull( $this->status_as( $post_id, $this->editor_id )['agent_exit_reason'] );
 	}
 
 	/**
 	 * A person's comment on their own move is theirs, and is not shown as an
-	 * agent's note.
+	 * agent's exit reason.
 	 */
-	public function test_a_persons_comment_is_not_an_agents_note(): void
+	public function test_a_persons_comment_is_not_an_agents_exit_reason(): void
 	{
 		$post_id = (int) self::factory()->post->create(
 			array(
@@ -383,6 +383,6 @@ class AgentNoteStatusIntegrationTest extends TestCase
 		$request->set_param( 'comment', 'Please check the second quote.' );
 		$this->assertSame( 200, rest_do_request( $request )->get_status() );
 
-		$this->assertNull( $this->status_as( $post_id, $this->editor_id )['agent_note'] );
+		$this->assertNull( $this->status_as( $post_id, $this->editor_id )['agent_exit_reason'] );
 	}
 }
