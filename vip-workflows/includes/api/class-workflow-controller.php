@@ -895,7 +895,7 @@ class WorkflowController extends WP_REST_Controller {
 	 * @param  int    $post_id Post ID.
 	 * @param  string $stage   Current stage key.
 	 * @return array|null The agent's ability ID and label, the reason, and when:
-	 *                    what the editor shows. Null when there is no note.
+	 *                    what the editor reads. Null when there is no note.
 	 */
 	private function get_agent_note( int $post_id, string $stage ): ?array {
 		$history = Plugin::get_instance()->get_status_manager()->get_transition_history( $post_id, 1 );

@@ -228,7 +228,7 @@ class AgentNoteStatusIntegrationTest extends TestCase
 		$this->assertSame( 'test/desk-agent', $note['ability_id'] );
 		$this->assertNotEmpty( $note['created_at'] );
 
-		// Who moved the post, why and when: what the editor shows, and no more.
+		// Who moved the post, why and when: what the editor reads, and no more.
 		$this->assertSame( array( 'ability_id', 'label', 'comment', 'created_at' ), array_keys( $note ) );
 	}
 
@@ -307,13 +307,16 @@ class AgentNoteStatusIntegrationTest extends TestCase
 	}
 
 	/**
-	 * Taking a post out of its workflow and putting it back is not a stage
-	 * change, so the note is still there: the post is where the agent sent it.
+	 * Take the post out of its workflow and put it back, as an administrator.
+	 *
+	 * An assignment seats the post at the entry stage of its status region,
+	 * which is Drafting here, and writes no transition. So the agent's move is
+	 * still the post's latest one.
+	 *
+	 * @param int $post_id Post ID.
 	 */
-	public function test_the_note_stays_when_the_same_workflow_is_removed_and_added_again(): void
+	private function remove_the_workflow_and_add_it_again( int $post_id ): void
 	{
-		$post_id = $this->make_post_the_agent_moved( $this->verdict_executor( 'fail', 'Two quotes are unattributed.' ) );
-
 		// The post type's sequences are read on `init`, before this test made
 		// its own, so the manager is given a mapping that has it.
 		$post_types = new \VIPWorkflows\Workflow\PostTypeManager();
@@ -324,10 +327,39 @@ class AgentNoteStatusIntegrationTest extends TestCase
 		$this->assertTrue( $manager->remove_sequence( $post_id ) );
 		$this->assertTrue( $manager->assign_sequence( $post_id, $this->sequence_id ) );
 		$this->assertSame( 'drafting', get_post_meta( $post_id, StatusManager::STAGE_META_KEY, true ) );
+	}
+
+	/**
+	 * The agent sent the post back to Drafting, and the workflow that is added
+	 * again seats it at Drafting. The post is where the agent sent it, so the
+	 * note is still there.
+	 */
+	public function test_the_note_stays_when_the_workflow_is_added_again_at_the_same_stage(): void
+	{
+		$post_id = $this->make_post_the_agent_moved( $this->verdict_executor( 'fail', 'Two quotes are unattributed.' ) );
+
+		$this->remove_the_workflow_and_add_it_again( $post_id );
 
 		$note = $this->status_as( $post_id, $this->editor_id )['agent_note'];
 
 		$this->assertSame( 'Two quotes are unattributed.', $note['comment'] );
+	}
+
+	/**
+	 * The agent's error route sent the post to Review, and the workflow that is
+	 * added again seats it at Drafting. The agent did not send the post there,
+	 * so the note is gone.
+	 */
+	public function test_the_note_goes_when_the_workflow_is_added_again_at_another_stage(): void
+	{
+		$post_id = $this->make_post_the_agent_moved( $this->verdict_executor( 'unsure', 'Not a verdict.' ) );
+
+		$this->assertSame( 'review', get_post_meta( $post_id, StatusManager::STAGE_META_KEY, true ) );
+		$this->assertNotNull( $this->status_as( $post_id, $this->editor_id )['agent_note'] );
+
+		$this->remove_the_workflow_and_add_it_again( $post_id );
+
+		$this->assertNull( $this->status_as( $post_id, $this->editor_id )['agent_note'] );
 	}
 
 	/**
