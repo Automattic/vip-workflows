@@ -2072,8 +2072,6 @@ describe( 'WorkflowHeaderAction', () => {
 		const AGENT_NOTE = {
 			ability_id: 'workflow-agent-copy-edit/copy-edit',
 			label: 'Copy edit',
-			outcome: 'fail',
-			from_label: 'Copy desk',
 			comment:
 				'The edit was larger than a copy edit: it changed 19% of the words (limit 15%).',
 			created_at: '2026-12-03 12:00:00',

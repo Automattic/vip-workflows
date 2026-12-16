@@ -156,7 +156,8 @@ class AgentNoteStatusIntegrationTest extends TestCase
 	/**
 	 * An executor whose ability returns the given verdict.
 	 *
-	 * @param  string $verdict pass | fail.
+	 * @param  string $verdict pass | fail. Any other status is one the runner
+	 *                         does not recognize, which is an error.
 	 * @param  string $summary The verdict's summary.
 	 * @return AbilityExecutor
 	 */
@@ -224,10 +225,28 @@ class AgentNoteStatusIntegrationTest extends TestCase
 		$note = $this->status_as( $post_id, $this->editor_id )['agent_note'];
 
 		$this->assertSame( $reason, $note['comment'] );
-		$this->assertSame( 'fail', $note['outcome'] );
 		$this->assertSame( 'test/desk-agent', $note['ability_id'] );
-		$this->assertSame( 'Copy desk', $note['from_label'] );
 		$this->assertNotEmpty( $note['created_at'] );
+
+		// Who moved the post, why and when: what the editor shows, and no more.
+		$this->assertSame( array( 'ability_id', 'label', 'comment', 'created_at' ), array_keys( $note ) );
+	}
+
+	/**
+	 * A run that ends in an error takes the stage's error route, and the error
+	 * is the reason the post arrived. Here the agent answers with a status the
+	 * runner does not recognize.
+	 */
+	public function test_the_status_carries_the_error_that_moved_the_post(): void
+	{
+		$post_id = $this->make_post_the_agent_moved( $this->verdict_executor( 'unsure', 'Not a verdict.' ) );
+
+		$this->assertSame( 'review', get_post_meta( $post_id, StatusManager::STAGE_META_KEY, true ), 'The error route moved the post.' );
+
+		$note = $this->status_as( $post_id, $this->editor_id )['agent_note'];
+
+		$this->assertSame( 'The agent returned an unrecognized result.', $note['comment'] );
+		$this->assertSame( 'test/desk-agent', $note['ability_id'] );
 	}
 
 	/**
@@ -243,8 +262,7 @@ class AgentNoteStatusIntegrationTest extends TestCase
 
 	/**
 	 * The note is about the move that brought the post here. Once a person
-	 * moves the post, it is gone, and it does not come back when the post
-	 * returns to the same stage by a person's move.
+	 * moves the post, it is gone.
 	 */
 	public function test_the_note_goes_once_a_person_moves_the_post(): void
 	{
@@ -258,6 +276,58 @@ class AgentNoteStatusIntegrationTest extends TestCase
 		$this->assertSame( 200, rest_do_request( $request )->get_status() );
 
 		$this->assertNull( $this->status_as( $post_id, $this->editor_id )['agent_note'] );
+	}
+
+	/**
+	 * An old note does not come back when a person's move returns the post to
+	 * the stage the agent once sent it to. The agent sends the post back to
+	 * Drafting, the editor sends it on, the agent passes it to Review, and the
+	 * editor asks for changes: the post is at Drafting again, by the editor.
+	 */
+	public function test_an_old_note_does_not_come_back_when_a_person_returns_the_post(): void
+	{
+		$post_id = $this->make_post_the_agent_moved( $this->verdict_executor( 'fail', 'Two quotes are unattributed.' ) );
+		$this->assertNotNull( $this->status_as( $post_id, $this->editor_id )['agent_note'] );
+
+		$request = new \WP_REST_Request( 'POST', "/vip-workflows/v1/workflow/post/{$post_id}/transition" );
+		$request->set_param( 'to_status', 'copy_desk' );
+		$this->assertSame( 200, rest_do_request( $request )->get_status() );
+
+		wp_set_current_user( 0 );
+		( new StageAgentRunner( $this->verdict_executor( 'pass', 'Looks fine.' ) ) )->run_stage_agent( $post_id, 'copy_desk' );
+		$this->assertSame( 'review', get_post_meta( $post_id, StatusManager::STAGE_META_KEY, true ) );
+
+		wp_set_current_user( $this->editor_id );
+		$request = new \WP_REST_Request( 'POST', "/vip-workflows/v1/workflow/post/{$post_id}/transition" );
+		$request->set_param( 'to_status', 'drafting' );
+		$this->assertSame( 200, rest_do_request( $request )->get_status() );
+		$this->assertSame( 'drafting', get_post_meta( $post_id, StatusManager::STAGE_META_KEY, true ) );
+
+		$this->assertNull( $this->status_as( $post_id, $this->editor_id )['agent_note'] );
+	}
+
+	/**
+	 * Taking a post out of its workflow and putting it back is not a stage
+	 * change, so the note is still there: the post is where the agent sent it.
+	 */
+	public function test_the_note_stays_when_the_same_workflow_is_removed_and_added_again(): void
+	{
+		$post_id = $this->make_post_the_agent_moved( $this->verdict_executor( 'fail', 'Two quotes are unattributed.' ) );
+
+		// The post type's sequences are read on `init`, before this test made
+		// its own, so the manager is given a mapping that has it.
+		$post_types = new \VIPWorkflows\Workflow\PostTypeManager();
+		$post_types->register_post_types();
+		$manager = new StatusManager( null, $post_types );
+
+		wp_set_current_user( (int) self::factory()->user->create( array( 'role' => 'administrator' ) ) );
+		$this->assertTrue( $manager->remove_sequence( $post_id ) );
+		$this->assertTrue( $manager->assign_sequence( $post_id, $this->sequence_id ) );
+		$this->assertSame( 'drafting', get_post_meta( $post_id, StatusManager::STAGE_META_KEY, true ) );
+
+		$note = $this->status_as( $post_id, $this->editor_id )['agent_note'];
+
+		$this->assertSame( 'Two quotes are unattributed.', $note['comment'] );
 	}
 
 	/**

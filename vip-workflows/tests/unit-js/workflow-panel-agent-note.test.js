@@ -125,8 +125,6 @@ describe( 'WorkflowPanel note from a stage agent', () => {
 			statusWith( {
 				ability_id: 'workflow-agent-copy-edit/copy-edit',
 				label: 'Copy edit',
-				outcome: 'fail',
-				from_label: 'Copy desk',
 				comment: REASON,
 				created_at: '2026-12-03 12:00:00',
 			} )
@@ -145,8 +143,6 @@ describe( 'WorkflowPanel note from a stage agent', () => {
 			statusWith( {
 				ability_id: 'gone/agent',
 				label: '',
-				outcome: '',
-				from_label: 'Copy desk',
 				comment: REASON,
 				created_at: '2026-12-03 12:00:00',
 			} )
