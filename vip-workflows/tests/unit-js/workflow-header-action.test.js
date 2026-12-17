@@ -556,6 +556,26 @@ describe( 'WorkflowHeaderAction', () => {
 		expect( runAgain ).toHaveClass( 'is-primary' );
 	} );
 
+	it( 'stands in for Publish when Go back is the only action on a failed AI stage', async () => {
+		await renderHeader(
+			statusResponse( {
+				transitions: [],
+				agent_job: {
+					status: 'failed',
+					error: 'Timed out.',
+					revert_to: { key: 'draft', label: 'Draft' },
+				},
+			} )
+		);
+
+		const goBack = await screen.findByRole( 'button', {
+			name: 'Go back to Draft',
+		} );
+
+		expect( document.body ).toHaveClass( REPLACES_PUBLISH_CLASS );
+		expect( goBack ).toHaveClass( 'is-primary' );
+	} );
+
 	it( 'leaves Publish alone on a failed AI stage for a person who can bypass the workflow', async () => {
 		await renderHeader(
 			statusResponse( {

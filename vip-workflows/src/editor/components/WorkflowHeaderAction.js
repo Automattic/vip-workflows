@@ -41,6 +41,7 @@ import { HEADER_NOTICE_ID } from './TransitionFlow';
 import { useRequiredMetadataGate } from '../required-metadata';
 import {
 	getPrimaryTransition,
+	hasFailedAgentAction,
 	replacesCorePublish,
 } from '../primary-transition';
 import { TransitionRail } from './TransitionRail';
@@ -141,11 +142,12 @@ export function WorkflowHeaderAction() {
 	// server says it can; otherwise to go back where the post came from, which
 	// the server names exactly when it will honor the move. A move held at the
 	// publish boundary is the exception: its exits are offered, so the primary
-	// transition leads as on any other stage.
-	const agentFailed =
-		! workflow?.agent_pending && 'failed' === workflow?.agent_job?.status;
-	const canRerun = agentFailed && !! workflow.agent_job.can_rerun;
-	const revertTo = agentFailed ? workflow.agent_job.revert_to : null;
+	// transition leads as on any other stage. Whether the stage has either
+	// action is the same test `replacesCorePublish` applies, so the button
+	// drawn here and the rule that hides core's Publish cannot disagree.
+	const failedAgentAction = hasFailedAgentAction( workflow );
+	const canRerun = failedAgentAction && !! workflow.agent_job.can_rerun;
+	const revertTo = failedAgentAction ? workflow.agent_job.revert_to : null;
 
 	// While a stage agent runs, the stage withholds its exits too, so there is
 	// no move to offer. The button stays, busy, for the whole run, rather than
@@ -156,7 +158,7 @@ export function WorkflowHeaderAction() {
 		onWorkflowPost &&
 		!! workflow?.has_workflow &&
 		! workflow.orphaned &&
-		( !! primary || agentWorking || canRerun || !! revertTo );
+		( !! primary || agentWorking || failedAgentAction );
 	const replaces =
 		shown && replacesCorePublish( workflow, transitions, coreButtonSaves );
 	const hideCorePublish = replaces && mounted;
