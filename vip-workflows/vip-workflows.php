@@ -244,6 +244,11 @@ function activate(): void {
 		);
 	}
 
+	// Schedule the nightly cleanup. Cleanup::init() also schedules it on
+	// admin_init when it is missing, but an activation from WP-CLI or from a
+	// deploy script has no admin request after it.
+	( new Maintenance\Cleanup() )->schedule();
+
 	// Clear rewrite rules. On VIP, rewrite rules are managed at the platform
 	// level, so the flush is both unnecessary and restricted.
 	if ( ! ( defined( 'WPCOM_IS_VIP_ENV' ) && WPCOM_IS_VIP_ENV ) ) {
@@ -258,16 +263,11 @@ register_activation_hook( __FILE__, __NAMESPACE__ . '\\activate' );
  * Deactivation hook.
  */
 function deactivate(): void {
-	// Clear scheduled jobs if Action Scheduler is available.
-	if ( function_exists( 'as_unschedule_all_actions' ) ) {
-		$jobs = array(
-			'vip_workflows_check_sla_breaches',
-		);
-
-		foreach ( $jobs as $job ) {
-			as_unschedule_all_actions( $job );
-		}
-	}
+	// The cleanup's own actions. Action Scheduler stays loaded when another
+	// plugin has it too, and it then runs an action left here with nothing to
+	// call: the action is marked as failed, and the nightly one is scheduled
+	// again to fail the next day.
+	( new Maintenance\Cleanup() )->unschedule();
 
 	// On VIP, rewrite rules are managed at the platform level, so the flush is
 	// both unnecessary and restricted.

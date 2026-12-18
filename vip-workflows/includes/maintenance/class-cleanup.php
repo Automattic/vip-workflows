@@ -130,12 +130,13 @@ class Cleanup implements ModuleInterface {
 		add_action( self::CONTINUE_HOOK, array( $this, 'run' ) );
 
 		add_action( 'admin_init', array( $this, 'schedule' ) );
-		add_action( 'vip_workflows_activated', array( $this, 'schedule' ) );
-		add_action( 'vip_workflows_deactivated', array( $this, 'unschedule' ) );
 	}
 
 	/**
 	 * Schedule the nightly run, unless it is already scheduled.
+	 *
+	 * The plugin's activation calls this (`activate()` in vip-workflows.php),
+	 * and so does each admin request (`init()`).
 	 */
 	public function schedule(): void {
 		if ( ! function_exists( 'as_has_scheduled_action' ) || ! function_exists( 'as_schedule_recurring_action' ) ) {
@@ -151,6 +152,8 @@ class Cleanup implements ModuleInterface {
 
 	/**
 	 * Unschedule the run, and any follow-up one has queued.
+	 *
+	 * The plugin's deactivation calls this (`deactivate()` in vip-workflows.php).
 	 */
 	public function unschedule(): void {
 		if ( ! function_exists( 'as_unschedule_all_actions' ) ) {

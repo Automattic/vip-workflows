@@ -69,7 +69,7 @@ class RewriteFlushGuardTest extends TestCase
     /**
      * Boot the plugin entrypoint with a flush spy and minimal WP stubs.
      * add_action is a no-op so init() never runs; ActionScheduler's API functions
-     * stay undefined, so deactivate()'s as_unschedule_all_actions branch is skipped.
+     * stay undefined, so Cleanup::unschedule() returns before it calls one.
      */
     private function boot_plugin_with_flush_spy(): void
     {
