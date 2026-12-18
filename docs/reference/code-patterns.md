@@ -279,24 +279,24 @@ use VIPWorkflows\Integrations\MediaProcessor;
 
 $processor = new MediaProcessor();
 
-// Check configuration before calling.
+// Images and PDFs go to the selected AI provider. Check that it is configured.
 $config = $processor->check_configuration();
-if ( is_wp_error( $config ) ) {
-    // OpenAI not configured — handle gracefully.
-    return;
+if ( ! is_wp_error( $config ) ) {
+    // Analyze an image file.
+    $result = $processor->analyze_image( $file_path, $mime_type );
+    if ( ! is_wp_error( $result ) ) {
+        $content = $result['content']; // Full analysis text.
+    }
 }
 
-// Analyze an image file.
-$result = $processor->analyze_image( $file_path, $mime_type );
-if ( ! is_wp_error( $result ) ) {
-    $content = $result['content']; // Full analysis text.
-}
-
-// Transcribe audio or video.
-$result = $processor->transcribe_audio_video( $file_path );
-if ( ! is_wp_error( $result ) ) {
-    $transcript = $result['content'];          // Raw transcript.
-    $summary    = $result['summary'] ?? null;  // AI summary, or null if summarization failed.
+// Audio and video go to OpenAI, whichever provider is selected. The check
+// is for an OpenAI key, not check_configuration().
+if ( MediaProcessor::transcription_available() ) {
+    $result = $processor->transcribe_audio_video( $file_path );
+    if ( ! is_wp_error( $result ) ) {
+        $transcript = $result['content'];          // Raw transcript.
+        $summary    = $result['summary'] ?? null;  // AI summary, or null if summarization failed or the selected provider isn't configured.
+    }
 }
 
 // For an uploaded ideation source, MediaProcessor::process_file() is the
