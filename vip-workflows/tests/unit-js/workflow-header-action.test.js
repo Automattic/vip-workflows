@@ -493,11 +493,6 @@ describe( 'WorkflowHeaderAction', () => {
 	} );
 
 	/**
-	 * A failed agent stage withholds its exits, so there is no primary
-	 * transition — but the header must not vanish: the stage's one way out,
-	 * back where the post came from, takes the main half.
-	 */
-	/**
 	 * A held answer is not a status payload. The server never holds a
 	 * transition without warnings today, but if it ever did there would be
 	 * nothing to ask and nothing to adopt: the flow re-reads the post, as it
@@ -534,6 +529,79 @@ describe( 'WorkflowHeaderAction', () => {
 		expect( button ).not.toHaveClass( 'is-busy' );
 	} );
 
+	/**
+	 * On a failed AI stage the header's own button is Run again or Go back,
+	 * and core's Publish beside it could only fail: the publish boundary
+	 * refuses the save. So it is hidden there as it is beside a transition,
+	 * and the header's button is the one primary.
+	 */
+	it( 'stands in for Publish on a failed AI stage', async () => {
+		await renderHeader(
+			statusResponse( {
+				transitions: [],
+				agent_job: {
+					status: 'failed',
+					error: 'Timed out.',
+					can_rerun: true,
+					revert_to: { key: 'draft', label: 'Draft' },
+				},
+			} )
+		);
+
+		const runAgain = await screen.findByRole( 'button', {
+			name: 'Run again',
+		} );
+
+		expect( document.body ).toHaveClass( REPLACES_PUBLISH_CLASS );
+		expect( runAgain ).toHaveClass( 'is-primary' );
+	} );
+
+	it( 'stands in for Publish when Go back is the only action on a failed AI stage', async () => {
+		await renderHeader(
+			statusResponse( {
+				transitions: [],
+				agent_job: {
+					status: 'failed',
+					error: 'Timed out.',
+					revert_to: { key: 'draft', label: 'Draft' },
+				},
+			} )
+		);
+
+		const goBack = await screen.findByRole( 'button', {
+			name: 'Go back to Draft',
+		} );
+
+		expect( document.body ).toHaveClass( REPLACES_PUBLISH_CLASS );
+		expect( goBack ).toHaveClass( 'is-primary' );
+	} );
+
+	it( 'leaves Publish alone on a failed AI stage for a person who can bypass the workflow', async () => {
+		await renderHeader(
+			statusResponse( {
+				transitions: [],
+				guard: { current_region: 'draft', can_bypass: true },
+				agent_job: {
+					status: 'failed',
+					error: 'Timed out.',
+					can_rerun: true,
+				},
+			} )
+		);
+
+		const runAgain = await screen.findByRole( 'button', {
+			name: 'Run again',
+		} );
+
+		expect( document.body ).not.toHaveClass( REPLACES_PUBLISH_CLASS );
+		expect( runAgain ).toHaveClass( 'is-secondary' );
+	} );
+
+	/**
+	 * A failed agent stage withholds its exits, so there is no primary
+	 * transition — but the header must not vanish: the stage's one way out,
+	 * back where the post came from, takes the main half.
+	 */
 	it( 'offers Go back when the stage agent failed', async () => {
 		const failed = statusResponse( {
 			transitions: [],
