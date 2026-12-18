@@ -894,9 +894,8 @@ class WorkflowController extends WP_REST_Controller {
 	 *
 	 * @param  int    $post_id Post ID.
 	 * @param  string $stage   Current stage key.
-	 * @return array|null The agent's ability ID and label, the outcome that chose
-	 *                    the move when the run's record says, the stage the post
-	 *                    came from, the reason, and when. Null when there is no note.
+	 * @return array|null The agent's ability ID and label, the reason, and when:
+	 *                    what the editor reads. Null when there is no note.
 	 */
 	private function get_agent_note( int $post_id, string $stage ): ?array {
 		$history = Plugin::get_instance()->get_status_manager()->get_transition_history( $post_id, 1 );
@@ -918,21 +917,9 @@ class WorkflowController extends WP_REST_Controller {
 			? wp_get_ability( $ability_id )
 			: null;
 
-		// The run's own record names the outcome, when it is the record of this
-		// same move. An older record belongs to an earlier run and says nothing
-		// about this one.
-		$run     = get_post_meta( $post_id, \VIPWorkflows\Workflow\StageAgentRunner::LAST_RUN_META, true );
-		$outcome = is_array( $run )
-			&& (string) ( $run['to'] ?? '' ) === $stage
-			&& (string) ( $run['stage_key'] ?? '' ) === (string) ( $data['from_status'] ?? '' )
-			? (string) ( $run['outcome'] ?? '' )
-			: '';
-
 		return array(
 			'ability_id' => $ability_id,
 			'label'      => $ability ? (string) $ability->get_label() : '',
-			'outcome'    => $outcome,
-			'from_label' => (string) ( $data['from_label'] ?? '' ),
 			'comment'    => $comment,
 			'created_at' => (string) ( $last['created_at'] ?? '' ),
 		);
