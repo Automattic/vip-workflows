@@ -241,35 +241,6 @@ CREATE TABLE wp_vip_story_objects (
 
 ---
 
-## AI Agent Table
-
-### `wp_vip_ai_agent_conversations`
-Chat history per user per post/context.
-
-> **Owned by the `vip-ai-agent` extension plugin** (extracted from core
-> 2026-07-09). The plugin creates this table on activation via `dbDelta` and
-> core no longer manages or drops it. The definition below is unchanged.
-
-```sql
-CREATE TABLE wp_vip_ai_agent_conversations (
-    id bigint(20) unsigned AUTO_INCREMENT PRIMARY KEY,
-    post_id bigint(20) unsigned DEFAULT NULL,
-    user_id bigint(20) unsigned NOT NULL,
-    title varchar(255) NOT NULL DEFAULT '',
-    messages longtext NOT NULL,                    -- JSON array of messages
-    context_type varchar(50) NOT NULL DEFAULT 'post',
-    is_private tinyint(1) NOT NULL DEFAULT 0,
-    created_at datetime NOT NULL,
-    updated_at datetime NOT NULL,
-    KEY post_id (post_id),
-    KEY user_id (user_id),
-    KEY context_type (context_type),
-    KEY updated_at (updated_at)
-);
-```
-
----
-
 ## Post Meta Keys
 
 Stored in `wp_postmeta`:

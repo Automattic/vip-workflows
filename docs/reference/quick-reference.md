@@ -116,8 +116,6 @@ GET         /vip-workflows/v1/audit-log/event-types
 GET         /vip-workflows/v1/audit-log/users
 ```
 
-> **AI Agent chat endpoints are not in this repo.** They were extracted to the standalone `vip-ai-agent` plugin (2026-07-09).
->
 > **There is no Jobs REST namespace.** An earlier job-registry framework (`/jobs`, `/jobs/{id}/settings`, `/jobs/{id}/run`) was removed — see [architecture.md §7](architecture.md#7-scheduled-cleanup). The only scheduled work today is the nightly `Maintenance\Cleanup` routine, which has no settings or run-now endpoint.
 
 > **Authoring a sequence without the UI.** Two JSON shapes: create with the **FLAT** shape (`POST /sequences`, or the `vip-workflows/create-sequence` ability) — see [`docs/examples/editorial-review.flat.json`](../examples/editorial-review.flat.json); import or round-trip with the **WRAPPED** shape (`POST /sequences/import`, the shape `/export` emits) — see [`docs/examples/editorial-review.wrapped.json`](../examples/editorial-review.wrapped.json). Import always creates a **draft**, so activate it afterwards. Writes and `export` need `manage_options`; `options`/`stats` need only `edit_posts`. For the field-by-field shape and the region rules, follow the `create-vip-workflows-sequence` skill or the canonical template `includes/sequences/templates/editorial-basic.json`.
