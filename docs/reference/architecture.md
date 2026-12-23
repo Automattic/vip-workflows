@@ -171,11 +171,6 @@ wp_register_ability('vip-workflows/seo-check', [
    - Keyword variations
    - Returns pass/warning/fail per check
 
-> **AI Agent moved out of core (2026-07-09):** the conversational chat sidebar
-> ability, its `AiAgentService`/`AiAgentController` classes, and the
-> `vip_ai_agent_conversations` table now live in the standalone `vip-ai-agent`
-> plugin, not in this repo.
-
 **Extension Plugin Tools** (demonstrate extensibility):
 
 1. **Checklist Tool** (`workflow-tool-checklist`):
